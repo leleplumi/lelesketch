@@ -19,3 +19,7 @@ Desktop.ini
 *.gif
 *.mp4
 *.webm
+
+# Local agent skills CLI artifacts
+.agents/
+skills-lock.json

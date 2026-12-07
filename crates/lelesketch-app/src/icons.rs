@@ -3,7 +3,8 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 use crate::theme::{
-    ACCENT_BLUE, ACCENT_BLUE_DIM, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE, TEXT_PRIMARY,
+    ACCENT_BLUE, ACCENT_ROW, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE, TEXT_MUTED,
+    TEXT_PRIMARY,
 };
 
 /// Available vector icon glyphs.
@@ -31,7 +32,7 @@ pub enum IconKind {
     OnionSkin,
 }
 
-/// Draws a compact square icon button with hover/selected chrome.
+/// Draws a compact square icon button with flat studio chrome.
 pub fn icon_button(
     ui: &mut egui::Ui,
     icon: IconKind,
@@ -42,21 +43,21 @@ pub fn icon_button(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
     let bg = if !enabled {
-        Color32::from_rgb(35, 38, 44)
+        BG_PANEL_DARK
     } else if selected {
-        ACCENT_BLUE_DIM
+        ACCENT_ROW
     } else if response.hovered() {
         BG_WIDGET_HOVER
     } else {
         BG_WIDGET
     };
     let border = if selected && enabled {
-        Stroke::new(1.2, ACCENT_BLUE)
+        Stroke::new(1.0, ACCENT_BLUE)
     } else {
         Stroke::new(1.0, BORDER_SUBTLE)
     };
     let fg = if !enabled {
-        Color32::from_rgb(100, 105, 115)
+        Color32::from_rgb(88, 94, 105)
     } else if selected {
         Color32::WHITE
     } else {
@@ -64,67 +65,98 @@ pub fn icon_button(
     };
 
     ui.painter()
-        .rect(rect, 3.0, bg, border, egui::StrokeKind::Inside);
-    paint_icon(ui.painter(), rect.shrink(size * 0.22), icon, fg);
+        .rect(rect, 2.0, bg, border, egui::StrokeKind::Inside);
+    paint_icon(ui.painter(), rect.shrink(size * 0.24), icon, fg);
     response.on_hover_text(tooltip)
 }
 
-/// Draws a lightweight icon without button chrome (used inside layer rows).
+/// Draws a lightweight icon without button chrome (used inside layer rows and toolbars).
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Color32) {
     let c = rect.center();
     let w = rect.width();
     let h = rect.height();
-    let stroke = Stroke::new(1.6, color);
+    let stroke = Stroke::new(1.5, color);
 
     match icon {
         IconKind::Brush => {
-            let tip = Pos2::new(rect.left() + w * 0.15, rect.bottom() - h * 0.15);
-            let mid = Pos2::new(rect.left() + w * 0.42, rect.bottom() - h * 0.42);
-            let top = Pos2::new(rect.right() - w * 0.12, rect.top() + h * 0.12);
-            painter.line_segment([mid, top], Stroke::new(2.3, color));
-            painter.circle_filled(tip + Vec2::new(w * 0.1, -h * 0.1), w * 0.14, color);
+            let p_tip = Pos2::new(rect.left() + w * 0.14, rect.bottom() - h * 0.14);
+            let p_ferrule = Pos2::new(c.x - w * 0.06, c.y + h * 0.06);
+            let p_end = Pos2::new(rect.right() - w * 0.12, rect.top() + h * 0.12);
+            painter.line_segment([p_ferrule, p_end], Stroke::new(2.4, color));
+            let nib = vec![
+                p_tip,
+                Pos2::new(p_ferrule.x - w * 0.08, p_ferrule.y - h * 0.10),
+                Pos2::new(p_ferrule.x + w * 0.10, p_ferrule.y + h * 0.08),
+            ];
+            painter.add(egui::Shape::convex_polygon(nib, color, Stroke::NONE));
         }
         IconKind::Eraser => {
-            let r = Rect::from_center_size(c, Vec2::new(w * 0.72, h * 0.52));
-            painter.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Middle);
+            let body = vec![
+                Pos2::new(c.x - w * 0.36, c.y + h * 0.08),
+                Pos2::new(c.x - w * 0.04, c.y - h * 0.30),
+                Pos2::new(c.x + w * 0.36, c.y - h * 0.04),
+                Pos2::new(c.x + w * 0.04, c.y + h * 0.34),
+            ];
+            painter.add(egui::Shape::closed_line(body, stroke));
             painter.line_segment(
                 [
-                    Pos2::new(c.x - w * 0.05, r.top()),
-                    Pos2::new(c.x - w * 0.05, r.bottom()),
+                    Pos2::new(c.x - w * 0.18, c.y - h * 0.12),
+                    Pos2::new(c.x + w * 0.18, c.y + h * 0.14),
                 ],
                 stroke,
             );
         }
         IconKind::Bucket => {
-            let body = [
-                Pos2::new(c.x - w * 0.28, c.y - h * 0.05),
-                Pos2::new(c.x + w * 0.05, c.y - h * 0.35),
-                Pos2::new(c.x + w * 0.32, c.y - h * 0.05),
-                Pos2::new(c.x - w * 0.02, c.y + h * 0.28),
+            let cup = vec![
+                Pos2::new(c.x - w * 0.30, c.y - h * 0.02),
+                Pos2::new(c.x + w * 0.04, c.y - h * 0.34),
+                Pos2::new(c.x + w * 0.32, c.y - h * 0.06),
+                Pos2::new(c.x - w * 0.02, c.y + h * 0.26),
             ];
-            painter.add(egui::Shape::closed_line(body.to_vec(), stroke));
+            painter.add(egui::Shape::closed_line(cup, stroke));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.12, c.y - h * 0.20),
+                    Pos2::new(c.x - w * 0.12, c.y - h * 0.38),
+                ],
+                stroke,
+            );
             painter.circle_filled(
-                Pos2::new(rect.left() + w * 0.2, rect.bottom() - h * 0.18),
+                Pos2::new(rect.left() + w * 0.16, rect.bottom() - h * 0.16),
                 w * 0.11,
                 color,
             );
         }
         IconKind::Ruler => {
-            let p0 = Pos2::new(rect.left() + w * 0.12, rect.bottom() - h * 0.12);
-            let p1 = Pos2::new(rect.right() - w * 0.12, rect.top() + h * 0.12);
-            painter.line_segment([p0, p1], Stroke::new(2.0, color));
-            painter.circle_filled(p0, 2.2, color);
-            painter.circle_filled(p1, 2.2, color);
+            let p0 = Pos2::new(rect.left() + w * 0.12, rect.bottom() - h * 0.14);
+            let p1 = Pos2::new(rect.right() - w * 0.12, rect.top() + h * 0.14);
+            painter.line_segment([p0, p1], Stroke::new(1.8, color));
+            painter.circle_filled(p0, 2.0, color);
+            painter.circle_filled(p1, 2.0, color);
+            for t in [0.33, 0.66] {
+                let p = p0.lerp(p1, t);
+                painter.line_segment(
+                    [p, p + Vec2::new(-w * 0.08, -h * 0.08)],
+                    Stroke::new(1.2, color),
+                );
+            }
         }
         IconKind::Eyedropper => {
-            let tip = Pos2::new(rect.left() + w * 0.16, rect.bottom() - h * 0.16);
-            let neck = Pos2::new(c.x + w * 0.12, c.y - h * 0.12);
-            let cap = Pos2::new(rect.right() - w * 0.16, rect.top() + h * 0.16);
+            let tip = Pos2::new(rect.left() + w * 0.15, rect.bottom() - h * 0.15);
+            let neck = Pos2::new(c.x + w * 0.08, c.y - h * 0.08);
+            let cap = Pos2::new(rect.right() - w * 0.14, rect.top() + h * 0.14);
             painter.line_segment([tip, neck], stroke);
-            painter.line_segment([neck, cap], Stroke::new(3.2, color));
+            painter.line_segment([neck, cap], Stroke::new(3.0, color));
+            painter.line_segment(
+                [
+                    Pos2::new(neck.x - w * 0.10, neck.y - h * 0.10),
+                    Pos2::new(neck.x + w * 0.10, neck.y + h * 0.10),
+                ],
+                stroke,
+            );
         }
         IconKind::FitView => {
-            let d = w * 0.22;
+            let d = w * 0.24;
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let corner = Pos2::new(c.x + sx * w * 0.36, c.y + sy * h * 0.36);
                 painter.line_segment([corner, Pos2::new(corner.x - sx * d, corner.y)], stroke);
@@ -135,15 +167,15 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             let p0 = Pos2::new(rect.left() + w * 0.15, c.y);
             let p1 = Pos2::new(rect.right() - w * 0.15, c.y);
             painter.line_segment([p0, p1], stroke);
-            painter.line_segment([p0, Pos2::new(p0.x + w * 0.25, p0.y - h * 0.25)], stroke);
-            painter.line_segment([p0, Pos2::new(p0.x + w * 0.25, p0.y + h * 0.25)], stroke);
+            painter.line_segment([p0, Pos2::new(p0.x + w * 0.24, p0.y - h * 0.24)], stroke);
+            painter.line_segment([p0, Pos2::new(p0.x + w * 0.24, p0.y + h * 0.24)], stroke);
         }
         IconKind::Redo => {
             let p0 = Pos2::new(rect.left() + w * 0.15, c.y);
             let p1 = Pos2::new(rect.right() - w * 0.15, c.y);
             painter.line_segment([p0, p1], stroke);
-            painter.line_segment([p1, Pos2::new(p1.x - w * 0.25, p1.y - h * 0.25)], stroke);
-            painter.line_segment([p1, Pos2::new(p1.x - w * 0.25, p1.y + h * 0.25)], stroke);
+            painter.line_segment([p1, Pos2::new(p1.x - w * 0.24, p1.y - h * 0.24)], stroke);
+            painter.line_segment([p1, Pos2::new(p1.x - w * 0.24, p1.y + h * 0.24)], stroke);
         }
         IconKind::Plus => {
             painter.line_segment(
@@ -164,8 +196,8 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 rect.min + Vec2::new(w * 0.34, h * 0.34),
                 Vec2::new(w * 0.52, h * 0.52),
             );
-            painter.rect_stroke(r1, 1.5, stroke, egui::StrokeKind::Middle);
-            painter.rect_stroke(r2, 1.5, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(r1, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(r2, 1.0, stroke, egui::StrokeKind::Middle);
         }
         IconKind::Trash => {
             let top = c.y - h * 0.24;
@@ -173,6 +205,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 [
                     Pos2::new(c.x - w * 0.32, top),
                     Pos2::new(c.x + w * 0.32, top),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.12, top - h * 0.10),
+                    Pos2::new(c.x + w * 0.12, top - h * 0.10),
                 ],
                 stroke,
             );
@@ -235,7 +274,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
         IconKind::EyeClosed => {
             painter.line_segment(
                 [Pos2::new(c.x - w * 0.3, c.y), Pos2::new(c.x + w * 0.3, c.y)],
-                stroke,
+                Stroke::new(1.5, TEXT_MUTED),
             );
         }
         IconKind::Play => {
@@ -296,11 +335,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 w * 0.24,
                 Stroke::new(1.5, Color32::from_rgb(220, 90, 90)),
             );
-            painter.circle_stroke(
-                Pos2::new(c.x + w * 0.12, c.y),
-                w * 0.24,
-                Stroke::new(1.5, color),
-            );
+            painter.circle_stroke(Pos2::new(c.x + w * 0.12, c.y), w * 0.24, stroke);
         }
     }
 }
