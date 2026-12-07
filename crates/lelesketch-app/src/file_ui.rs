@@ -135,18 +135,22 @@ impl LelesketchApp {
         else {
             return;
         };
-        match load_project_from_file(&path) {
+        self.load_project_from_path(&path);
+    }
+
+    pub(crate) fn load_project_from_path(&mut self, path: &std::path::Path) {
+        match load_project_from_file(path) {
             Ok(loaded) => {
                 self.commit_floating_transform();
                 self.clear_selection();
                 self.history.clear();
-                self.audio_player.stop();
+                self.stop_audio_playback();
                 self.is_playing = false;
                 if loaded.audio.is_some() {
                     self.sound_panel_open = true;
                 }
                 self.project = loaded;
-                self.current_project_path = Some(path);
+                self.current_project_path = Some(path.to_path_buf());
                 self.invalidate_full_canvas();
                 self.status_notice = None;
             }
@@ -187,7 +191,11 @@ impl LelesketchApp {
         else {
             return;
         };
-        let Ok(bytes) = std::fs::read(&path) else {
+        self.load_image_from_path(&path);
+    }
+
+    pub(crate) fn load_image_from_path(&mut self, path: &std::path::Path) {
+        let Ok(bytes) = std::fs::read(path) else {
             self.status_notice = Some(("Failed to read image file".to_owned(), true));
             return;
         };
@@ -212,9 +220,13 @@ impl LelesketchApp {
         else {
             return;
         };
-        match decode_audio_file(&path) {
+        self.load_audio_from_path(&path);
+    }
+
+    pub(crate) fn load_audio_from_path(&mut self, path: &std::path::Path) {
+        match decode_audio_file(path) {
             Ok(track) => {
-                self.audio_player.stop();
+                self.stop_audio_playback();
                 self.project.audio = Some(track);
                 self.sound_panel_open = true;
                 self.status_notice = None;

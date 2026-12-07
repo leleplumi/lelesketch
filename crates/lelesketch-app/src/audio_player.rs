@@ -63,11 +63,39 @@ impl AudioPlaybackEngine {
         }
     }
 
+    /// Plays a short windowed scrub grain at `timeline_secs` while dragging or clicking frames.
+    pub(crate) fn play_scrub_grain(&mut self, track: &AudioTrack, timeline_secs: f64, fps: f32) {
+        if self.sink_handle.is_none() || track.muted {
+            return;
+        }
+        let samples = track.slice_scrub_grain(timeline_secs, fps, 0.09);
+        if samples.is_empty() {
+            return;
+        }
+        let Some(ch) = NonZero::new(track.channels) else {
+            return;
+        };
+        let Some(sr) = NonZero::new(track.sample_rate) else {
+            return;
+        };
+        if let Some(player) = &self.player {
+            player.stop();
+            player.append(SamplesBuffer::new(ch, sr, samples));
+            player.play();
+        }
+    }
+
     /// Stops any currently playing timeline audio immediately.
     pub(crate) fn stop(&mut self) {
         if let Some(player) = &self.player {
             player.stop();
         }
+    }
+
+    /// Returns `true` if audio is actively outputting samples right now.
+    #[must_use]
+    pub(crate) fn is_active(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| !p.empty())
     }
 }
 

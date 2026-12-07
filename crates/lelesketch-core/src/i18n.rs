@@ -452,6 +452,51 @@ impl Language {
 
             (Self::En, TextKey::PresetsLabel) => "Presets",
             (Self::PtBr, TextKey::PresetsLabel) => "Predefinições",
+
+            (Self::En, TextKey::UpdatesTitle) => "Updates",
+            (Self::PtBr, TextKey::UpdatesTitle) => "Atualizações",
+
+            (Self::En, TextKey::CheckUpdates) => "Check for Updates",
+            (Self::PtBr, TextKey::CheckUpdates) => "Verificar Atualizações",
+
+            (Self::En, TextKey::CheckingUpdates) => "Checking for updates...",
+            (Self::PtBr, TextKey::CheckingUpdates) => "Verificando atualizações...",
+
+            (Self::En, TextKey::UpToDate) => "You are on the latest version",
+            (Self::PtBr, TextKey::UpToDate) => "Você já está na versão mais recente",
+
+            (Self::En, TextKey::UpdateAvailable) => "Update available",
+            (Self::PtBr, TextKey::UpdateAvailable) => "Atualização disponível",
+
+            (Self::En, TextKey::DownloadInstall) => "Download & Install",
+            (Self::PtBr, TextKey::DownloadInstall) => "Baixar e Instalar",
+
+            (Self::En, TextKey::DownloadingUpdate) => "Downloading update...",
+            (Self::PtBr, TextKey::DownloadingUpdate) => "Baixando atualização...",
+
+            (Self::En, TextKey::RestartToUpdate) => "Restart & Apply Update",
+            (Self::PtBr, TextKey::RestartToUpdate) => "Reiniciar e Atualizar",
+
+            (Self::En, TextKey::OpenRelease) => "Open on GitHub",
+            (Self::PtBr, TextKey::OpenRelease) => "Abrir no GitHub",
+
+            (Self::En, TextKey::AudioPreview) => "Listen",
+            (Self::PtBr, TextKey::AudioPreview) => "Ouvir",
+
+            (Self::En, TextKey::AudioScrub) => "Scrub",
+            (Self::PtBr, TextKey::AudioScrub) => "Ouvir ao Arrastar",
+
+            (Self::En, TextKey::AudioAlignFrame) => "Align to Frame",
+            (Self::PtBr, TextKey::AudioAlignFrame) => "Alinhar ao Quadro",
+
+            (Self::En, TextKey::AudioTrimIn) => "In",
+            (Self::PtBr, TextKey::AudioTrimIn) => "Início",
+
+            (Self::En, TextKey::AudioTrimOut) => "Out",
+            (Self::PtBr, TextKey::AudioTrimOut) => "Fim",
+
+            (Self::En, TextKey::AudioResetTrim) => "Reset Trim",
+            (Self::PtBr, TextKey::AudioResetTrim) => "Resetar Corte",
         }
     }
 }
@@ -583,6 +628,21 @@ pub enum TextKey {
     RemoveAudio,
     LoopLabel,
     PresetsLabel,
+    UpdatesTitle,
+    CheckUpdates,
+    CheckingUpdates,
+    UpToDate,
+    UpdateAvailable,
+    DownloadInstall,
+    DownloadingUpdate,
+    RestartToUpdate,
+    OpenRelease,
+    AudioPreview,
+    AudioScrub,
+    AudioAlignFrame,
+    AudioTrimIn,
+    AudioTrimOut,
+    AudioResetTrim,
 }
 
 #[cfg(test)]

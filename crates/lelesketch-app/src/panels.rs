@@ -8,7 +8,7 @@ use crate::theme::{
     ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE,
     TEXT_MUTED, TEXT_PRIMARY, docker_header, int_scrub_bar, scrub_bar,
 };
-use crate::{ActiveTool, AppClipboard, LelesketchApp, WorkRegion};
+use crate::{ActiveTool, AppClipboard, AudioClipDrag, LelesketchApp, WorkRegion};
 
 impl LelesketchApp {
     pub(crate) fn render_right_dock(&mut self, ui: &mut egui::Ui) {
@@ -787,7 +787,7 @@ impl LelesketchApp {
                         let label_col_w = 108.0;
                         let cell_unit_w = 32.0;
                         let ruler_h = 20.0;
-                        let sound_row_h = if self.sound_panel_open { 34.0 } else { 0.0 };
+                        let sound_row_h = if self.sound_panel_open { 44.0 } else { 0.0 };
                         let row_h = 24.0;
                         let layer_count = self.project.layers.len();
                         let total_ticks: u32 =
@@ -800,7 +800,7 @@ impl LelesketchApp {
 
                         egui::ScrollArea::both()
                             .id_salt("timeline_grid_scroll")
-                            .max_height(if self.sound_panel_open { 134.0 } else { 96.0 })
+                            .max_height(if self.sound_panel_open { 152.0 } else { 96.0 })
                             .show(ui, |ui| {
                                 let (grid_rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(grid_w, total_h),
@@ -836,9 +836,10 @@ impl LelesketchApp {
                                 }
                                 let add_slot_x = tracks_left + cursor_tick as f32 * cell_unit_w;
 
-                                // Interactive timeline drag handling (Ruler scrub / Audio waveform offset / Drag-to-Hold / Drag-to-Reorder)
+                                // Interactive timeline drag handling (Ruler scrub / Audio clip move & trim / Drag-to-Hold / Drag-to-Reorder)
                                 let primary_down = ui.input(|i| i.pointer.primary_down());
                                 let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+                                let px_per_sec = self.project.fps.max(1.0) * cell_unit_w;
 
                                 if resp.drag_started_by(egui::PointerButton::Primary)
                                     && let Some(pos) = pointer_pos
@@ -850,8 +851,31 @@ impl LelesketchApp {
                                         && pos.x >= tracks_left
                                     {
                                         if let Some(audio) = &self.project.audio {
-                                            self.audio_offset_drag =
-                                                Some((pos.x, audio.offset_frames));
+                                            let clip_x = tracks_left
+                                                + audio.offset_frames as f32 * cell_unit_w;
+                                            let clip_w = (audio.clipped_duration_secs() as f32
+                                                * px_per_sec)
+                                                .max(16.0);
+                                            let clip_right = clip_x + clip_w;
+                                            if (pos.x - clip_x).abs() <= 7.0 {
+                                                self.audio_clip_drag = Some((
+                                                    AudioClipDrag::TrimIn,
+                                                    pos.x,
+                                                    audio.effective_start_secs(),
+                                                ));
+                                            } else if (pos.x - clip_right).abs() <= 7.0 {
+                                                self.audio_clip_drag = Some((
+                                                    AudioClipDrag::TrimOut,
+                                                    pos.x,
+                                                    audio.effective_end_secs(),
+                                                ));
+                                            } else {
+                                                self.audio_clip_drag = Some((
+                                                    AudioClipDrag::MoveOffset(audio.offset_frames),
+                                                    pos.x,
+                                                    0.0,
+                                                ));
+                                            }
                                         }
                                     } else if pos.x >= tracks_left && pos.y >= layers_top {
                                         // Check right-edge resize handles first
@@ -873,26 +897,59 @@ impl LelesketchApp {
                                         if let Some(drag) = hit_hold {
                                             self.timeline_hold_drag = Some(drag);
                                             self.is_playing = false;
-                                            self.audio_player.stop();
+                                            self.stop_audio_playback();
                                         } else if let Some(f_idx) = hit_body {
                                             self.timeline_reorder_drag = Some(f_idx);
                                             self.is_playing = false;
-                                            self.audio_player.stop();
+                                            self.stop_audio_playback();
                                         }
                                     }
                                 }
 
-                                if let Some((start_x, orig_offset)) = self.audio_offset_drag
+                                if let Some((mode, start_x, orig_val)) = self.audio_clip_drag
                                     && primary_down
                                     && let Some(pos) = pointer_pos
                                 {
-                                    let delta_frames =
-                                        ((pos.x - start_x) / cell_unit_w).round() as i32;
+                                    let dx = pos.x - start_x;
                                     if let Some(audio) = &mut self.project.audio {
-                                        audio.offset_frames =
-                                            (orig_offset + delta_frames).clamp(-600, 600);
+                                        let raw_dur = audio.duration_secs();
+                                        match mode {
+                                            AudioClipDrag::MoveOffset(orig_offset) => {
+                                                let delta_frames =
+                                                    (dx / cell_unit_w).round() as i32;
+                                                audio.offset_frames =
+                                                    (orig_offset + delta_frames).clamp(-600, 600);
+                                                ui.ctx()
+                                                    .set_cursor_icon(egui::CursorIcon::Grabbing);
+                                            }
+                                            AudioClipDrag::TrimIn => {
+                                                let max_in =
+                                                    (audio.effective_end_secs() - 0.05).max(0.0);
+                                                let delta_s = f64::from(dx) / f64::from(px_per_sec);
+                                                audio.trim_start_secs =
+                                                    (orig_val + delta_s).clamp(0.0, max_in);
+                                                ui.ctx().set_cursor_icon(
+                                                    egui::CursorIcon::ResizeHorizontal,
+                                                );
+                                            }
+                                            AudioClipDrag::TrimOut => {
+                                                let min_out = (audio.effective_start_secs() + 0.05)
+                                                    .min(raw_dur);
+                                                let delta_s = f64::from(dx) / f64::from(px_per_sec);
+                                                let next_out =
+                                                    (orig_val + delta_s).clamp(min_out, raw_dur);
+                                                audio.trim_end_secs =
+                                                    if (next_out - raw_dur).abs() < 0.01 {
+                                                        None
+                                                    } else {
+                                                        Some(next_out)
+                                                    };
+                                                ui.ctx().set_cursor_icon(
+                                                    egui::CursorIcon::ResizeHorizontal,
+                                                );
+                                            }
+                                        }
                                     }
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                 }
 
                                 if self.timeline_scrubbing
@@ -904,8 +961,8 @@ impl LelesketchApp {
                                             if self.project.active_frame != f_idx {
                                                 self.commit_floating_transform();
                                                 self.is_playing = false;
-                                                self.audio_player.stop();
                                                 self.project.active_frame = f_idx;
+                                                self.scrub_audio_at_frame(f_idx);
                                                 self.invalidate_full_canvas();
                                             }
                                             break;
@@ -954,7 +1011,7 @@ impl LelesketchApp {
                                     self.timeline_scrubbing = false;
                                     self.timeline_hold_drag = None;
                                     self.timeline_reorder_drag = None;
-                                    self.audio_offset_drag = None;
+                                    self.audio_clip_drag = None;
                                 }
 
                                 // Recompute spans if hold drag changed frame_holds this frame
@@ -1039,11 +1096,19 @@ impl LelesketchApp {
                                             }
                                         }
                                     } else if self.sound_panel_open
-                                        && self.project.audio.is_none()
                                         && audio_rect.contains(pos)
                                         && pos.x >= tracks_left
                                     {
-                                        clicked_audio_import = true;
+                                        if self.project.audio.is_none() {
+                                            clicked_audio_import = true;
+                                        } else {
+                                            for &(f_idx, fx, fw, _) in &frame_spans {
+                                                if pos.x >= fx && pos.x < fx + fw {
+                                                    clicked_ruler_frame = Some(f_idx);
+                                                    break;
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -1288,22 +1353,24 @@ impl LelesketchApp {
                                 } else if clicked_ruler_frame == Some(usize::MAX) {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
-                                    self.audio_player.stop();
+                                    self.stop_audio_playback();
                                     self.project.active_frame = self.project.frame_count() - 1;
                                     self.project.add_frame_after_active();
                                     self.invalidate_full_canvas();
                                 } else if let Some(f_idx) = clicked_ruler_frame {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
-                                    self.audio_player.stop();
+                                    self.stop_audio_playback();
                                     self.project.active_frame = f_idx;
+                                    self.scrub_audio_at_frame(f_idx);
                                     self.invalidate_full_canvas();
                                 } else if let Some((l_idx, f_idx)) = clicked_target {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
-                                    self.audio_player.stop();
+                                    self.stop_audio_playback();
                                     self.project.active_layer = l_idx;
                                     self.project.active_frame = f_idx;
+                                    self.scrub_audio_at_frame(f_idx);
                                     self.invalidate_full_canvas();
                                 }
 
@@ -1377,20 +1444,20 @@ impl LelesketchApp {
     fn render_sound_controls_strip(&mut self, ui: &mut egui::Ui) {
         egui::Frame::NONE
             .fill(BG_PANEL)
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .inner_margin(egui::Margin::symmetric(8, 5))
             .stroke(Stroke::new(1.0, BORDER_SUBTLE))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new(self.t(TextKey::SoundPanel))
                             .strong()
-                            .size(11.0)
+                            .size(11.5)
                             .color(ACCENT_BLUE),
                     );
                     if ui
                         .add(
                             egui::Button::new(self.t(TextKey::ImportAudio))
-                                .min_size(Vec2::new(0.0, 20.0)),
+                                .min_size(Vec2::new(0.0, 21.0)),
                         )
                         .clicked()
                     {
@@ -1398,21 +1465,53 @@ impl LelesketchApp {
                     }
 
                     let mut remove_audio = false;
+                    let has_audio = self.project.audio.is_some();
+                    let active_frame = self.project.active_frame as i32;
                     let fps = self.project.fps.max(1.0);
+
+                    if has_audio {
+                        let preview_lbl = self.t(TextKey::AudioPreview);
+                        if ui
+                            .add(
+                                egui::Button::new(preview_lbl)
+                                    .selected(self.audio_previewing)
+                                    .min_size(Vec2::new(0.0, 21.0)),
+                            )
+                            .clicked()
+                        {
+                            self.toggle_audio_preview();
+                        }
+
+                        let scrub_lbl = self.t(TextKey::AudioScrub);
+                        ui.toggle_value(&mut self.audio_scrubbing, scrub_lbl);
+                    }
+
                     let mute_lbl = self.t(TextKey::Mute);
                     let vol_lbl = self.t(TextKey::Volume);
+                    let align_lbl = self.t(TextKey::AudioAlignFrame);
                     let offset_lbl = self.t(TextKey::AudioOffset);
+                    let in_lbl = self.t(TextKey::AudioTrimIn);
+                    let out_lbl = self.t(TextKey::AudioTrimOut);
+                    let reset_trim_lbl = self.t(TextKey::AudioResetTrim);
                     let remove_lbl = self.t(TextKey::RemoveAudio);
                     let empty_lbl = self.t(TextKey::NoAudioLoaded);
 
                     if let Some(audio) = &mut self.project.audio {
                         ui.separator();
-                        let dur = audio.duration_secs();
+                        let raw_dur = audio.duration_secs();
+                        let clip_dur = audio.clipped_duration_secs();
                         ui.label(
-                            egui::RichText::new(format!("{} ({dur:.1}s)", audio.name))
+                            egui::RichText::new(format!("{} ({clip_dur:.2}s)", audio.name))
                                 .size(11.0)
                                 .color(TEXT_PRIMARY),
                         );
+
+                        if ui
+                            .add(egui::Button::new(align_lbl).min_size(Vec2::new(0.0, 21.0)))
+                            .clicked()
+                        {
+                            audio.offset_frames = active_frame;
+                        }
 
                         ui.toggle_value(&mut audio.muted, mute_lbl);
 
@@ -1420,7 +1519,7 @@ impl LelesketchApp {
                         let vol_txt = format!("{:.0}%", vol_pct);
                         if scrub_bar(
                             ui,
-                            Vec2::new(104.0, 20.0),
+                            Vec2::new(102.0, 21.0),
                             vol_lbl,
                             &vol_txt,
                             &mut vol_pct,
@@ -1443,21 +1542,59 @@ impl LelesketchApp {
                                 .color(TEXT_MUTED),
                         );
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new(remove_lbl).min_size(Vec2::new(0.0, 20.0)))
+                        ui.separator();
+                        ui.label(egui::RichText::new(in_lbl).size(11.0).color(TEXT_MUTED));
+                        let max_in = (audio.effective_end_secs() - 0.05).max(0.0);
+                        ui.add(
+                            egui::DragValue::new(&mut audio.trim_start_secs)
+                                .range(0.0..=max_in)
+                                .speed(0.02)
+                                .suffix("s"),
+                        );
+
+                        ui.label(egui::RichText::new(out_lbl).size(11.0).color(TEXT_MUTED));
+                        let min_out = (audio.effective_start_secs() + 0.05).min(raw_dur);
+                        let mut out_val = audio.effective_end_secs();
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut out_val)
+                                    .range(min_out..=raw_dur)
+                                    .speed(0.02)
+                                    .suffix("s"),
+                            )
+                            .changed()
+                        {
+                            audio.trim_end_secs = if (out_val - raw_dur).abs() < 0.01 {
+                                None
+                            } else {
+                                Some(out_val)
+                            };
+                        }
+
+                        if (audio.trim_start_secs > 0.001 || audio.trim_end_secs.is_some())
+                            && ui
+                                .add(
+                                    egui::Button::new(reset_trim_lbl)
+                                        .min_size(Vec2::new(0.0, 21.0)),
+                                )
                                 .clicked()
-                            {
-                                remove_audio = true;
-                            }
-                        });
+                        {
+                            audio.reset_trim();
+                        }
+
+                        if ui
+                            .add(egui::Button::new(remove_lbl).min_size(Vec2::new(0.0, 21.0)))
+                            .clicked()
+                        {
+                            remove_audio = true;
+                        }
                     } else {
                         ui.separator();
                         ui.label(egui::RichText::new(empty_lbl).size(11.0).color(TEXT_MUTED));
                     }
 
                     if remove_audio {
-                        self.audio_player.stop();
+                        self.stop_audio_playback();
                         self.project.audio = None;
                     }
                 });
@@ -1484,10 +1621,15 @@ fn paint_audio_track_row(
         0.0,
         Color32::from_rgb(28, 36, 44),
     );
+    let track_title = if audio.is_some_and(|a| a.muted) {
+        format!("{title} [M]")
+    } else {
+        title.to_owned()
+    };
     painter.text(
         Pos2::new(audio_rect.left() + 8.0, audio_rect.center().y),
         egui::Align2::LEFT_CENTER,
-        title,
+        track_title,
         egui::FontId::proportional(11.0),
         ACCENT_BLUE,
     );
@@ -1515,9 +1657,10 @@ fn paint_audio_track_row(
         return;
     };
 
+    let px_per_sec = fps.max(1.0) * cell_unit_w;
     let offset_px = track.offset_frames as f32 * cell_unit_w;
     let clip_x = tracks_left + offset_px;
-    let clip_w = (track.duration_secs() as f32 * fps.max(1.0) * cell_unit_w).max(10.0);
+    let clip_w = (track.clipped_duration_secs() as f32 * px_per_sec).max(16.0);
     let clip_rect = Rect::from_min_size(
         Pos2::new(clip_x, lane_rect.top()),
         Vec2::new(clip_w, lane_rect.height()),
@@ -1530,7 +1673,7 @@ fn paint_audio_track_row(
     let bg = if track.muted {
         Color32::from_rgb(42, 44, 50)
     } else {
-        Color32::from_rgb(24, 52, 68)
+        Color32::from_rgb(22, 50, 66)
     };
     let border = if track.muted {
         BORDER_SUBTLE
@@ -1545,20 +1688,45 @@ fn paint_audio_track_row(
         egui::StrokeKind::Inside,
     );
 
-    let mid_y = visible_clip.center().y;
-    let half_h = (visible_clip.height() * 0.44).max(2.0);
+    // Subtle header & center baseline
+    let wave_top = visible_clip.top() + 13.0;
+    let wave_rect = Rect::from_min_max(Pos2::new(visible_clip.left(), wave_top), visible_clip.max);
+    let mid_y = wave_rect.center().y;
+    painter.line_segment(
+        [
+            Pos2::new(visible_clip.left(), mid_y),
+            Pos2::new(visible_clip.right(), mid_y),
+        ],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(102, 204, 245, 40)),
+    );
+
+    let clip_label = format!(
+        "{} ({:.1}s, {:+}f)",
+        track.name,
+        track.clipped_duration_secs(),
+        track.offset_frames
+    );
+    painter.text(
+        Pos2::new(visible_clip.left() + 6.0, visible_clip.top() + 6.5),
+        egui::Align2::LEFT_CENTER,
+        clip_label,
+        egui::FontId::proportional(9.5),
+        TEXT_PRIMARY,
+    );
+
+    let half_h = (wave_rect.height() * 0.45).max(2.0);
     let wave_color = if track.muted {
         TEXT_MUTED
     } else {
         Color32::from_rgb(102, 204, 245)
     };
     let gain = track.volume.clamp(0.0, 1.5);
+    let start_trim_s = track.effective_start_secs() as f32;
     let px_start = visible_clip.left().floor() as i32;
     let px_end = visible_clip.right().ceil() as i32;
-    let px_per_sec = fps.max(1.0) * cell_unit_w;
 
     for px in px_start..px_end {
-        let secs = ((px as f32 + 0.5) - clip_x) / px_per_sec;
+        let secs = start_trim_s + ((px as f32 + 0.5) - clip_x) / px_per_sec;
         if secs < 0.0 {
             continue;
         }
@@ -1570,6 +1738,19 @@ fn paint_audio_track_row(
             painter.line_segment(
                 [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
                 Stroke::new(1.0, wave_color),
+            );
+        }
+    }
+
+    // Left / right trim edge grip markers
+    for edge_x in [clip_rect.left() + 1.5, clip_rect.right() - 1.5] {
+        if edge_x >= lane_rect.left() && edge_x <= lane_rect.right() {
+            painter.line_segment(
+                [
+                    Pos2::new(edge_x, clip_rect.top() + 3.0),
+                    Pos2::new(edge_x, clip_rect.bottom() - 3.0),
+                ],
+                Stroke::new(2.0, border),
             );
         }
     }

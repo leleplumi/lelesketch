@@ -8,6 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient, activity};
 
 const DISCORD_APP_ID: &str = "1579549148821200998";
+const REPO_URL: &str = "https://github.com/leleplumi/lelesketch";
+const VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+const HOVER_LABEL: &str = concat!("lelesketch v", env!("CARGO_PKG_VERSION"));
 
 /// Background Discord IPC handle that keeps Rich Presence active while the app is open.
 pub(crate) struct DiscordPresence {
@@ -47,20 +50,29 @@ fn run_presence_loop(stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         let mut client = DiscordIpcClient::new(DISCORD_APP_ID);
         if client.connect().is_ok() {
-            let payload = activity::Activity::new()
-                .details("Sketching & Animating")
-                .timestamps(activity::Timestamps::new().start(started_at));
+            let build_activity = || {
+                activity::Activity::new()
+                    .details("lelesketch · Sketching & Animating")
+                    .details_url(REPO_URL)
+                    .state(VERSION_LABEL)
+                    .state_url(REPO_URL)
+                    .assets(
+                        activity::Assets::new()
+                            .large_image("lelesketch")
+                            .large_text(HOVER_LABEL)
+                            .large_url(REPO_URL),
+                    )
+                    .buttons(vec![activity::Button::new("GitHub", REPO_URL)])
+                    .timestamps(activity::Timestamps::new().start(started_at))
+            };
 
-            if client.set_activity(payload).is_ok() {
+            if client.set_activity(build_activity()).is_ok() {
                 // Keep presence alive until app exits or IPC disconnects.
                 while !stop.load(Ordering::Relaxed) {
                     if !sleep_interruptible(stop, Duration::from_secs(30)) {
                         break;
                     }
-                    let refresh = activity::Activity::new()
-                        .details("Sketching & Animating")
-                        .timestamps(activity::Timestamps::new().start(started_at));
-                    if client.set_activity(refresh).is_err() {
+                    if client.set_activity(build_activity()).is_err() {
                         break;
                     }
                 }

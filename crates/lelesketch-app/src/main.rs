@@ -10,6 +10,7 @@ mod presence;
 mod settings;
 mod shortcuts;
 mod theme;
+mod updater;
 
 use std::time::Duration;
 
@@ -74,6 +75,13 @@ pub(crate) enum WorkRegion {
     Canvas,
     Layers,
     Timeline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AudioClipDrag {
+    MoveOffset(i32),
+    TrimIn,
+    TrimOut,
 }
 
 #[derive(Debug, Clone)]
@@ -165,12 +173,15 @@ pub(crate) struct LelesketchApp {
     scrub_zoom_anchor: Option<Pos2>,
     pub(crate) audio_player: audio_player::AudioPlaybackEngine,
     pub(crate) sound_panel_open: bool,
-    pub(crate) audio_offset_drag: Option<(f32, i32)>,
+    pub(crate) audio_scrubbing: bool,
+    pub(crate) audio_previewing: bool,
+    pub(crate) audio_clip_drag: Option<(AudioClipDrag, f32, f64)>,
     pub(crate) new_project_open: bool,
     pub(crate) new_project_draft: file_ui::NewProjectDraft,
     pub(crate) export_dialog: file_ui::ExportDialogState,
     pub(crate) current_project_path: Option<std::path::PathBuf>,
     pub(crate) status_notice: Option<(String, bool)>,
+    pub(crate) updater: updater::AppUpdater,
 }
 
 impl LelesketchApp {
@@ -269,12 +280,15 @@ impl LelesketchApp {
             scrub_zoom_anchor: None,
             audio_player: audio_player::AudioPlaybackEngine::new(),
             sound_panel_open: false,
-            audio_offset_drag: None,
+            audio_scrubbing: true,
+            audio_previewing: false,
+            audio_clip_drag: None,
             new_project_open: false,
             new_project_draft: file_ui::NewProjectDraft::default(),
             export_dialog: file_ui::ExportDialogState::new(),
             current_project_path: None,
             status_notice: None,
+            updater: updater::AppUpdater::new(),
         }
     }
 
@@ -973,15 +987,17 @@ impl LelesketchApp {
             AppAction::PrevFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
-                self.audio_player.stop();
+                self.stop_audio_playback();
                 self.project.step_prev_frame();
+                self.scrub_audio_at_frame(self.project.active_frame);
                 self.invalidate_full_canvas();
             }
             AppAction::NextFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
-                self.audio_player.stop();
+                self.stop_audio_playback();
                 self.project.step_next_frame();
+                self.scrub_audio_at_frame(self.project.active_frame);
                 self.invalidate_full_canvas();
             }
             AppAction::AddFrame => {
@@ -1008,6 +1024,57 @@ impl LelesketchApp {
         }
     }
 
+    pub(crate) fn stop_audio_playback(&mut self) {
+        self.audio_previewing = false;
+        self.audio_player.stop();
+    }
+
+    pub(crate) fn toggle_audio_preview(&mut self) {
+        if self.audio_previewing {
+            self.stop_audio_playback();
+            return;
+        }
+        if let Some(audio) = &self.project.audio {
+            let start_secs =
+                f64::from(self.project.frame_start_exposure(self.project.active_frame))
+                    / f64::from(self.project.fps.max(1.0));
+            self.audio_player
+                .start_at(audio, start_secs, self.project.fps);
+            self.audio_previewing = self.audio_player.is_active();
+        }
+    }
+
+    pub(crate) fn scrub_audio_at_frame(&mut self, frame_idx: usize) {
+        if !self.audio_scrubbing || self.is_playing {
+            return;
+        }
+        if let Some(audio) = &self.project.audio {
+            self.audio_previewing = false;
+            let t_secs = f64::from(self.project.frame_start_exposure(frame_idx))
+                / f64::from(self.project.fps.max(1.0));
+            self.audio_player
+                .play_scrub_grain(audio, t_secs, self.project.fps);
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for item in dropped {
+            let path = item.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_lowercase)
+                .unwrap_or_default();
+            match ext.as_str() {
+                "lele" => self.load_project_from_path(path),
+                "wav" | "mp3" | "ogg" | "flac" => self.load_audio_from_path(path),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" => self.load_image_from_path(path),
+                _ => {}
+            }
+        }
+    }
+
     pub(crate) fn toggle_playback(&mut self) {
         self.commit_floating_transform();
         self.is_playing = !self.is_playing;
@@ -1015,6 +1082,7 @@ impl LelesketchApp {
         self.stroke_p0 = None;
         self.stroke_p1 = None;
         self.playback_accumulator = 0.0;
+        self.audio_previewing = false;
         if self.is_playing {
             if let Some(audio) = &self.project.audio {
                 let start_secs =
@@ -1215,12 +1283,27 @@ impl LelesketchApp {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(self.t(TextKey::AppTitle))
-                            .strong()
-                            .size(13.0)
-                            .color(TEXT_PRIMARY),
+                    let version_tip = format!(
+                        "{} v{}\n{}",
+                        self.t(TextKey::AppTitle),
+                        env!("CARGO_PKG_VERSION"),
+                        updater::REPO_URL
                     );
+                    let title_resp = ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(self.t(TextKey::AppTitle))
+                                    .strong()
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(version_tip);
+                    if title_resp.clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(updater::REPO_URL));
+                    }
                     ui.separator();
                     self.render_file_menu(ui);
                     ui.separator();
@@ -1505,6 +1588,26 @@ impl LelesketchApp {
                         .clicked()
                         {
                             self.settings_open = !self.settings_open;
+                        }
+
+                        if let updater::UpdateStatus::Available { tag, .. }
+                        | updater::UpdateStatus::ReadyToRestart { tag, .. } =
+                            self.updater.snapshot()
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(format!("↑ {tag}"))
+                                            .size(11.0)
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(ACCENT_BLUE)
+                                    .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .on_hover_text(self.t(TextKey::UpdateAvailable))
+                                .clicked()
+                        {
+                            self.settings_tab = SettingsTab::General;
+                            self.settings_open = true;
                         }
 
                         if ui
@@ -2489,6 +2592,10 @@ fn paint_marching_ants(
 impl eframe::App for LelesketchApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.handle_dropped_files(&ctx);
+        if self.audio_previewing && !self.audio_player.is_active() {
+            self.audio_previewing = false;
+        }
         self.handle_shortcuts(&ctx);
         self.advance_playback(&ctx);
         self.sync_texture(&ctx);

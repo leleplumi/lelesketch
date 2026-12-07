@@ -1,4 +1,4 @@
-//! Audio track storage, waveform peak extraction, timeline slicing, and WAV encoding.
+//! Audio track storage, waveform peak extraction, trimming, timeline slicing, and WAV encoding.
 
 use std::io::Write;
 use std::path::Path;
@@ -19,8 +19,12 @@ pub struct AudioTrack {
     /// Playback gain multiplier (`0.0..=1.5`).
     pub volume: f32,
     pub muted: bool,
-    /// Timeline frame offset (`> 0` delays audio start; `< 0` trims leading audio).
+    /// Timeline frame offset (`> 0` delays audio start; `< 0` trims leading timeline silence).
     pub offset_frames: i32,
+    /// Non-destructive trim-in point inside the raw audio clip (seconds).
+    pub trim_start_secs: f64,
+    /// Non-destructive trim-out point inside the raw audio clip (`None` = full raw end).
+    pub trim_end_secs: Option<f64>,
 }
 
 impl AudioTrack {
@@ -41,16 +45,44 @@ impl AudioTrack {
             volume: 1.0,
             muted: false,
             offset_frames: 0,
+            trim_start_secs: 0.0,
+            trim_end_secs: None,
         };
         track.rebuild_peaks();
         track
     }
 
-    /// Total duration of the raw audio clip in seconds.
+    /// Total duration of the raw untrimmed audio clip in seconds.
     #[must_use]
     pub fn duration_secs(&self) -> f64 {
         let frame_count = self.samples.len() / usize::from(self.channels);
         (frame_count as f64) / f64::from(self.sample_rate)
+    }
+
+    /// Clamped trim-in timestamp in seconds (`0.0..=duration_secs()`).
+    #[must_use]
+    pub fn effective_start_secs(&self) -> f64 {
+        self.trim_start_secs.clamp(0.0, self.duration_secs())
+    }
+
+    /// Clamped trim-out timestamp in seconds (`effective_start_secs()..=duration_secs()`).
+    #[must_use]
+    pub fn effective_end_secs(&self) -> f64 {
+        let raw = self.duration_secs();
+        let start = self.effective_start_secs();
+        self.trim_end_secs.unwrap_or(raw).clamp(start, raw)
+    }
+
+    /// Playable duration of the trimmed clip in seconds.
+    #[must_use]
+    pub fn clipped_duration_secs(&self) -> f64 {
+        (self.effective_end_secs() - self.effective_start_secs()).max(0.0)
+    }
+
+    /// Resets In/Out trim markers back to the full clip bounds.
+    pub fn reset_trim(&mut self) {
+        self.trim_start_secs = 0.0;
+        self.trim_end_secs = None;
     }
 
     /// Recomputes downsampled waveform `(min, max)` peak buckets for fast UI rendering.
@@ -77,22 +109,35 @@ impl AudioTrack {
         }
     }
 
+    fn trimmed_sample_bounds(&self) -> (usize, usize) {
+        let ch = usize::from(self.channels);
+        let total_frames = self.samples.len() / ch;
+        let start_f = (self.effective_start_secs() * f64::from(self.sample_rate)).round() as usize;
+        let end_f = (self.effective_end_secs() * f64::from(self.sample_rate)).round() as usize;
+        let s = start_f.min(total_frames);
+        let e = end_f.clamp(s, total_frames);
+        (s * ch, e * ch)
+    }
+
     /// Extracts an interleaved `f32` slice starting at timeline `timeline_secs` for live playback.
     ///
-    /// Returns `(leading_silence_secs, samples)` so playback honors positive `offset_frames`.
+    /// Returns `(leading_silence_secs, samples)` honoring `offset_frames` and trim points.
     #[must_use]
     pub fn slice_for_playback(&self, timeline_secs: f64, fps: f32) -> (f64, Vec<f32>) {
         if self.muted || self.volume <= 0.0 || self.samples.is_empty() {
             return (0.0, Vec::new());
         }
-        let offset_secs = f64::from(self.offset_frames) / f64::from(fps.max(1.0));
-        let rel_secs = timeline_secs - offset_secs;
+        let (trim_s, trim_e) = self.trimmed_sample_bounds();
+        if trim_e <= trim_s {
+            return (0.0, Vec::new());
+        }
         let ch = usize::from(self.channels);
         let gain = self.volume.clamp(0.0, 1.5);
+        let offset_secs = f64::from(self.offset_frames) / f64::from(fps.max(1.0));
+        let rel_secs = timeline_secs - offset_secs;
 
         if rel_secs < 0.0 {
-            let scaled: Vec<f32> = self
-                .samples
+            let scaled = self.samples[trim_s..trim_e]
                 .iter()
                 .map(|&s| (s * gain).clamp(-1.0, 1.0))
                 .collect();
@@ -100,15 +145,62 @@ impl AudioTrack {
         }
 
         let start_frame = (rel_secs * f64::from(self.sample_rate)).round() as usize;
-        let start_idx = start_frame.saturating_mul(ch);
-        if start_idx >= self.samples.len() {
+        let start_idx = trim_s.saturating_add(start_frame.saturating_mul(ch));
+        if start_idx >= trim_e {
             return (0.0, Vec::new());
         }
-        let scaled = self.samples[start_idx..]
+        let scaled = self.samples[start_idx..trim_e]
             .iter()
             .map(|&s| (s * gain).clamp(-1.0, 1.0))
             .collect();
         (0.0, scaled)
+    }
+
+    /// Extracts a short windowed audio grain (~80–120ms) at `timeline_secs` for timeline scrubbing.
+    #[must_use]
+    pub fn slice_scrub_grain(&self, timeline_secs: f64, fps: f32, grain_secs: f64) -> Vec<f32> {
+        if self.muted || self.volume <= 0.0 || self.samples.is_empty() {
+            return Vec::new();
+        }
+        let (trim_s, trim_e) = self.trimmed_sample_bounds();
+        if trim_e <= trim_s {
+            return Vec::new();
+        }
+        let offset_secs = f64::from(self.offset_frames) / f64::from(fps.max(1.0));
+        let rel_secs = timeline_secs - offset_secs;
+        if rel_secs < 0.0 {
+            return Vec::new();
+        }
+        let ch = usize::from(self.channels);
+        let start_frame = (rel_secs * f64::from(self.sample_rate)).round() as usize;
+        let start_idx = trim_s.saturating_add(start_frame.saturating_mul(ch));
+        if start_idx >= trim_e {
+            return Vec::new();
+        }
+        let grain_frames =
+            (grain_secs.clamp(0.02, 0.25) * f64::from(self.sample_rate)).round() as usize;
+        let end_idx = (start_idx + grain_frames * ch).min(trim_e);
+        let count_frames = (end_idx - start_idx) / ch;
+        if count_frames == 0 {
+            return Vec::new();
+        }
+        let fade_frames = (count_frames / 6).max(1);
+        let gain = self.volume.clamp(0.0, 1.5);
+        let mut out = Vec::with_capacity(end_idx - start_idx);
+        for f in 0..count_frames {
+            let env = if f < fade_frames {
+                (f as f32 + 1.0) / (fade_frames as f32)
+            } else if f + fade_frames >= count_frames {
+                ((count_frames - f) as f32) / (fade_frames as f32)
+            } else {
+                1.0
+            };
+            let base = start_idx + f * ch;
+            for c in 0..ch {
+                out.push((self.samples[base + c] * gain * env).clamp(-1.0, 1.0));
+            }
+        }
+        out
     }
 
     /// Renders `total_duration_secs` of timeline-aligned 16-bit PCM samples.
@@ -122,17 +214,22 @@ impl AudioTrack {
             return out;
         }
 
+        let (trim_s, trim_e) = self.trimmed_sample_bounds();
+        let clip_frames = (trim_e.saturating_sub(trim_s)) / ch;
+        if clip_frames == 0 {
+            return out;
+        }
+
         let gain = self.volume.clamp(0.0, 1.5);
         let offset_secs = f64::from(self.offset_frames) / f64::from(fps.max(1.0));
         let offset_frames_pcm = (offset_secs * f64::from(self.sample_rate)).round() as isize;
-        let src_frames = self.samples.len() / ch;
 
         for dst_f in 0..total_frames {
             let src_f = (dst_f as isize) - offset_frames_pcm;
-            if src_f < 0 || (src_f as usize) >= src_frames {
+            if src_f < 0 || (src_f as usize) >= clip_frames {
                 continue;
             }
-            let s_base = (src_f as usize) * ch;
+            let s_base = trim_s + (src_f as usize) * ch;
             let d_base = dst_f * ch;
             for c in 0..ch {
                 let v = (self.samples[s_base + c] * gain).clamp(-1.0, 1.0);
@@ -199,5 +296,24 @@ mod tests {
         let pcm = offset_track.render_timeline_pcm_i16(1.0, 12.0);
         assert_eq!(pcm[0], 0);
         assert!(pcm[4500] > 1000);
+    }
+
+    #[test]
+    fn trim_in_out_slices_audio_and_scrub_grain_cleanly() {
+        let mut samples = Vec::new();
+        for i in 0..8000 {
+            samples.push(if i < 4000 { 0.1 } else { 0.8 });
+        }
+        let mut track = AudioTrack::new("split", 8000, 1, samples);
+        track.trim_start_secs = 0.5;
+        track.trim_end_secs = Some(0.75);
+        assert!((track.clipped_duration_secs() - 0.25).abs() < 1e-4);
+
+        let (_, playback) = track.slice_for_playback(0.0, 12.0);
+        assert_eq!(playback.len(), 2000);
+        assert!((playback[0] - 0.8).abs() < 1e-4);
+
+        let grain = track.slice_scrub_grain(0.05, 12.0, 0.08);
+        assert!(!grain.is_empty());
     }
 }

@@ -9,6 +9,7 @@ use crate::theme::{
     ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BORDER_SUBTLE, TEXT_MUTED,
     TEXT_PRIMARY,
 };
+use crate::updater::{UpdateStatus, apply_staged_update_and_restart};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SettingsTab {
@@ -221,6 +222,109 @@ impl LelesketchApp {
         if ui.button(self.t(TextKey::ResetPalette)).clicked() {
             self.palette = default_palette();
             self.save_config();
+        }
+
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(self.t(TextKey::UpdatesTitle))
+                    .strong()
+                    .size(13.0)
+                    .color(TEXT_PRIMARY),
+            );
+            ui.label(
+                egui::RichText::new(format!("(v{})", env!("CARGO_PKG_VERSION")))
+                    .monospace()
+                    .size(11.5)
+                    .color(TEXT_MUTED),
+            );
+        });
+        ui.add_space(6.0);
+
+        match self.updater.snapshot() {
+            UpdateStatus::Idle => {
+                if ui.button(self.t(TextKey::CheckUpdates)).clicked() {
+                    self.updater.check_in_background(false);
+                }
+            }
+            UpdateStatus::Checking => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(self.t(TextKey::CheckingUpdates));
+                });
+                ui.ctx().request_repaint();
+            }
+            UpdateStatus::UpToDate { version } => {
+                ui.colored_label(
+                    Color32::from_rgb(100, 200, 130),
+                    format!("{} (v{version})", self.t(TextKey::UpToDate)),
+                );
+                ui.add_space(4.0);
+                if ui.button(self.t(TextKey::CheckUpdates)).clicked() {
+                    self.updater.check_in_background(false);
+                }
+            }
+            UpdateStatus::Available {
+                tag,
+                notes,
+                html_url,
+                asset_url,
+                asset_name,
+            } => {
+                ui.colored_label(
+                    ACCENT_BLUE,
+                    format!("{}: {tag}", self.t(TextKey::UpdateAvailable)),
+                );
+                if !notes.trim().is_empty() {
+                    let preview: String = notes.lines().take(5).collect::<Vec<_>>().join("\n");
+                    ui.label(egui::RichText::new(preview).size(11.0).color(TEXT_MUTED));
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if let (Some(url), Some(name)) = (asset_url, asset_name)
+                        && ui
+                            .add(egui::Button::new(self.t(TextKey::DownloadInstall)).selected(true))
+                            .clicked()
+                    {
+                        self.updater.download_update(tag.clone(), url, name);
+                    }
+                    if ui.button(self.t(TextKey::OpenRelease)).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(html_url));
+                    }
+                });
+            }
+            UpdateStatus::Downloading { tag } => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("{} ({tag})", self.t(TextKey::DownloadingUpdate)));
+                });
+                ui.ctx().request_repaint();
+            }
+            UpdateStatus::ReadyToRestart { tag, staged_exe } => {
+                ui.colored_label(Color32::from_rgb(100, 200, 130), tag);
+                if ui
+                    .add(egui::Button::new(self.t(TextKey::RestartToUpdate)).selected(true))
+                    .clicked()
+                {
+                    match apply_staged_update_and_restart(&staged_exe) {
+                        Ok(()) => {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        Err(err) => {
+                            self.status_notice = Some((err, true));
+                        }
+                    }
+                }
+            }
+            UpdateStatus::Error(err) => {
+                ui.colored_label(Color32::from_rgb(235, 110, 110), err);
+                ui.add_space(4.0);
+                if ui.button(self.t(TextKey::CheckUpdates)).clicked() {
+                    self.updater.check_in_background(false);
+                }
+            }
         }
     }
 }

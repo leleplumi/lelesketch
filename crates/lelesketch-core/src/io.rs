@@ -83,6 +83,10 @@ struct AudioMeta {
     volume: f32,
     muted: bool,
     offset_frames: i32,
+    #[serde(default)]
+    trim_start_secs: f64,
+    #[serde(default)]
+    trim_end_secs: Option<f64>,
 }
 
 /// Decodes an external PNG/JPG/GIF/WebP file from bytes into an RGBA [`CanvasBuffer`].
@@ -120,6 +124,8 @@ pub fn save_project_to_bytes(project: &Project) -> Result<Vec<u8>, String> {
         volume: a.volume,
         muted: a.muted,
         offset_frames: a.offset_frames,
+        trim_start_secs: a.trim_start_secs,
+        trim_end_secs: a.trim_end_secs,
     });
 
     let header = ProjectHeader {
@@ -226,6 +232,8 @@ pub fn load_project_from_bytes(bytes: &[u8]) -> Result<Project, String> {
         track.volume = am.volume;
         track.muted = am.muted;
         track.offset_frames = am.offset_frames;
+        track.trim_start_secs = am.trim_start_secs;
+        track.trim_end_secs = am.trim_end_secs;
         Some(track)
     } else {
         None
