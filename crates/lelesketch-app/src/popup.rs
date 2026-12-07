@@ -178,6 +178,11 @@ impl LelesketchApp {
                                 }
                             }
                         });
+                        ui.add_space(2.0);
+                        let pix_label = self.t(TextKey::Pixelated);
+                        let pix_tip = self.t(TextKey::PixelatedTooltip);
+                        ui.toggle_value(&mut self.brush.pixelated, pix_label)
+                            .on_hover_text(pix_tip);
 
                         ui.separator();
                         // Quick Symmetry & Canvas actions

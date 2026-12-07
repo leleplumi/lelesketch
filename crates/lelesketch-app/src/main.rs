@@ -1050,6 +1050,10 @@ impl LelesketchApp {
                                 ui.toggle_value(&mut self.brush.pressure_size, p_size_txt);
                                 ui.toggle_value(&mut self.brush.pressure_opacity, p_op_txt);
                             }
+                            let pix_label = self.t(TextKey::PixelatedShort);
+                            let pix_tip = self.t(TextKey::PixelatedTooltip);
+                            ui.toggle_value(&mut self.brush.pixelated, pix_label)
+                                .on_hover_text(pix_tip);
                         }
                         ActiveTool::Bucket => {
                             let mut tol = f32::from(self.bucket_tolerance);

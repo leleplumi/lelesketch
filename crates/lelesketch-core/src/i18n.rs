@@ -329,6 +329,19 @@ impl Language {
             (Self::PtBr, TextKey::DragHoldHint) => {
                 "Arraste a borda direita para duração; arraste a célula para reordenar"
             }
+
+            (Self::En, TextKey::Pixelated) => "Pixelated (No AA)",
+            (Self::PtBr, TextKey::Pixelated) => "Pixelado (Sem Meio-tom)",
+
+            (Self::En, TextKey::PixelatedShort) => "Pixelated",
+            (Self::PtBr, TextKey::PixelatedShort) => "Pixelado",
+
+            (Self::En, TextKey::PixelatedTooltip) => {
+                "Disable smooth edge halftones for crisp pixel-art strokes"
+            }
+            (Self::PtBr, TextKey::PixelatedTooltip) => {
+                "Desativa a suavização de borda (meio-tom) para traços pixelados nítidos"
+            }
         }
     }
 }
@@ -423,6 +436,9 @@ pub enum TextKey {
     ReplaceSwatch,
     ResetPalette,
     DragHoldHint,
+    Pixelated,
+    PixelatedShort,
+    PixelatedTooltip,
 }
 
 #[cfg(test)]

@@ -571,6 +571,13 @@ impl LelesketchApp {
                             }
                         }
                     });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let pix_label = self.t(TextKey::Pixelated);
+                    let pix_tip = self.t(TextKey::PixelatedTooltip);
+                    ui.checkbox(&mut self.brush.pixelated, pix_label)
+                        .on_hover_text(pix_tip);
+                });
             });
     }
 

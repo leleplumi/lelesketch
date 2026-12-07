@@ -27,6 +27,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Timeline Dope-Sheet UX upgrades: ruler playhead scrubbing, drag right edge of frame blocks to resize `Hold` (`1x..24x`), drag frame cells horizontally to reorder frames (`Project::move_frame`), and inline `+` frame button.
 - Customizable color palette synced between Color Selector and right-click Quick Pop-Up Palette (add, replace, remove, persist in `config.json`).
 - `Ctrl + Click` (and `Alt + Click`) instant Color Picker on canvas plus a Settings window (`Shortcuts` tab with live key rebinding, conflict resolution, search filter, and JSON persistence; `General` tab for language and palette reset).
+- Pixelated brush toggle (`Pixelated (No AA)` / `Pixelado (Sem Meio-tom)`) in Brush Presets, Top Bar, and Quick Pop-Up Palette for crisp grid-aligned hard-edge pixel strokes without smooth halftone edge transitions.
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed

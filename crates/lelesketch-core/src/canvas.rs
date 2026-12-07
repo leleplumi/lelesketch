@@ -204,6 +204,8 @@ pub struct BrushSettings {
     pub opacity: f32,
     /// Edge softness falloff (`0.0` = soft, `1.0` = hard).
     pub hardness: f32,
+    /// Disables anti-aliased edge smoothing/halftones for crisp pixelated strokes.
+    pub pixelated: bool,
     /// Stabilizer smoothing factor (`0.0` = raw, `0.9` = strong).
     pub smoothing: f32,
     pub pressure_mode: PressureMode,
@@ -219,6 +221,7 @@ impl Default for BrushSettings {
             size: 6.0,
             opacity: 1.0,
             hardness: 0.85,
+            pixelated: false,
             smoothing: 0.25,
             pressure_mode: PressureMode::Auto,
             pressure_size: true,
@@ -542,6 +545,15 @@ impl CanvasBuffer {
         })
     }
 
+    /// Snaps a coordinate to the pixel grid for crisp pixelated brush dabs.
+    fn snap_pixel_center(v: f32, size_px: i32) -> f32 {
+        if size_px <= 1 || size_px % 2 == 1 {
+            v.floor() + 0.5
+        } else {
+            v.round()
+        }
+    }
+
     /// Stamps a single circular dab centered at `(cx, cy)` respecting `alpha_lock` and `selection`.
     pub fn draw_dab(
         &mut self,
@@ -551,23 +563,47 @@ impl CanvasBuffer {
         alpha_lock: bool,
         selection: Option<&SelectionMask>,
     ) -> Option<DirtyRect> {
-        let radius = (brush.size * 0.5).max(0.5);
-        let radius_sq = radius * radius;
         let max_x = (self.width as i32) - 1;
         let max_y = (self.height as i32) - 1;
         if max_x < 0 || max_y < 0 {
             return None;
         }
 
-        let x0 = ((cx - radius - 1.0).floor() as i32).clamp(0, max_x);
-        let x1 = ((cx + radius + 1.0).ceil() as i32).clamp(0, max_x);
-        let y0 = ((cy - radius - 1.0).floor() as i32).clamp(0, max_y);
-        let y1 = ((cy + radius + 1.0).ceil() as i32).clamp(0, max_y);
-        if x1 < x0 || y1 < y0 {
+        let opacity = brush.opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
             return None;
         }
 
-        let opacity = brush.opacity.clamp(0.0, 1.0);
+        let (cx, cy, radius, radius_sq, single_pixel) = if brush.pixelated {
+            let size_px = brush.size.round().max(1.0) as i32;
+            let sx = Self::snap_pixel_center(cx, size_px);
+            let sy = Self::snap_pixel_center(cy, size_px);
+            let r = (size_px as f32) * 0.5;
+            (sx, sy, r, r * r, size_px == 1)
+        } else {
+            let r = (brush.size * 0.5).max(0.5);
+            (cx, cy, r, r * r, false)
+        };
+
+        let (x0, x1, y0, y1) = if single_pixel {
+            let px = cx.floor() as i32;
+            let py = cy.floor() as i32;
+            if px < 0 || px > max_x || py < 0 || py > max_y {
+                return None;
+            }
+            (px, px, py, py)
+        } else {
+            let pad = if brush.pixelated { 0.0 } else { 1.0 };
+            let x0 = ((cx - radius - pad).floor() as i32).clamp(0, max_x);
+            let x1 = ((cx + radius + pad).ceil() as i32).clamp(0, max_x);
+            let y0 = ((cy - radius - pad).floor() as i32).clamp(0, max_y);
+            let y1 = ((cy + radius + pad).ceil() as i32).clamp(0, max_y);
+            if x1 < x0 || y1 < y0 {
+                return None;
+            }
+            (x0, x1, y0, y1)
+        };
+
         let hardness = brush.hardness.clamp(0.0, 0.99);
         let inv_radius = 1.0 / radius;
         let inv_soft_span = 1.0 / (1.0 - hardness);
@@ -585,61 +621,89 @@ impl CanvasBuffer {
                 {
                     continue;
                 }
-                let dx = (px as f32 + 0.5) - cx;
-                let dist_sq = dx * dx + dy_sq;
-                if dist_sq > radius_sq {
-                    continue;
-                }
-
-                let falloff = if dist_sq <= hard_radius_sq {
-                    1.0
+                if !single_pixel {
+                    let dx = (px as f32 + 0.5) - cx;
+                    let dist_sq = dx * dx + dy_sq;
+                    if dist_sq > radius_sq {
+                        continue;
+                    }
+                    let falloff = if brush.pixelated || dist_sq <= hard_radius_sq {
+                        1.0
+                    } else {
+                        let norm = dist_sq.sqrt() * inv_radius;
+                        (1.0 - (norm - hardness) * inv_soft_span).clamp(0.0, 1.0)
+                    };
+                    let strength = falloff * opacity;
+                    if strength <= 0.0 {
+                        continue;
+                    }
+                    self.apply_dab_pixel(
+                        row_offset + px as usize,
+                        brush,
+                        src_alpha_base,
+                        falloff,
+                        strength,
+                        alpha_lock,
+                    );
                 } else {
-                    let norm = dist_sq.sqrt() * inv_radius;
-                    (1.0 - (norm - hardness) * inv_soft_span).clamp(0.0, 1.0)
-                };
-                let strength = falloff * opacity;
-                if strength <= 0.0 {
-                    continue;
-                }
-
-                let idx = (row_offset + px as usize) * 4;
-                match brush.mode {
-                    BrushMode::Brush => {
-                        let dst_alpha = self.pixels[idx + 3];
-                        if alpha_lock && dst_alpha == 0 {
-                            continue;
-                        }
-                        let src_a = src_alpha_base * falloff;
-                        blend_pixel_with_mode(
-                            &mut self.pixels[idx..idx + 4],
-                            brush.color.r,
-                            brush.color.g,
-                            brush.color.b,
-                            src_a,
-                            BlendMode::Normal,
-                        );
-                        if alpha_lock {
-                            self.pixels[idx + 3] = dst_alpha;
-                        }
-                    }
-                    BrushMode::Eraser => {
-                        if alpha_lock {
-                            continue;
-                        }
-                        let remaining = 1.0 - strength;
-                        let new_a = (f32::from(self.pixels[idx + 3]) * remaining).round();
-                        self.pixels[idx + 3] = new_a.clamp(0.0, 255.0) as u8;
-                        if self.pixels[idx + 3] == 0 {
-                            self.pixels[idx] = 0;
-                            self.pixels[idx + 1] = 0;
-                            self.pixels[idx + 2] = 0;
-                        }
-                    }
+                    self.apply_dab_pixel(
+                        row_offset + px as usize,
+                        brush,
+                        src_alpha_base,
+                        1.0,
+                        opacity,
+                        alpha_lock,
+                    );
                 }
             }
         }
 
         DirtyRect::from_inclusive_bounds(x0, y0, x1, y1, self.width, self.height)
+    }
+
+    fn apply_dab_pixel(
+        &mut self,
+        pixel_index: usize,
+        brush: &BrushSettings,
+        src_alpha_base: f32,
+        falloff: f32,
+        strength: f32,
+        alpha_lock: bool,
+    ) {
+        let idx = pixel_index * 4;
+        match brush.mode {
+            BrushMode::Brush => {
+                let dst_alpha = self.pixels[idx + 3];
+                if alpha_lock && dst_alpha == 0 {
+                    return;
+                }
+                let src_a = src_alpha_base * falloff;
+                blend_pixel_with_mode(
+                    &mut self.pixels[idx..idx + 4],
+                    brush.color.r,
+                    brush.color.g,
+                    brush.color.b,
+                    src_a,
+                    BlendMode::Normal,
+                );
+                if alpha_lock {
+                    self.pixels[idx + 3] = dst_alpha;
+                }
+            }
+            BrushMode::Eraser => {
+                if alpha_lock {
+                    return;
+                }
+                let remaining = (1.0 - strength).max(0.0);
+                let new_a = (f32::from(self.pixels[idx + 3]) * remaining).round();
+                self.pixels[idx + 3] = new_a.clamp(0.0, 255.0) as u8;
+                if self.pixels[idx + 3] == 0 {
+                    self.pixels[idx] = 0;
+                    self.pixels[idx + 1] = 0;
+                    self.pixels[idx + 2] = 0;
+                }
+            }
+        }
     }
 
     /// Draws an interpolated stroke segment from `from` to `to` and returns its combined [`DirtyRect`].
@@ -656,15 +720,35 @@ impl CanvasBuffer {
         let dx = x1 - x0;
         let dy = y1 - y0;
         let dist = (dx * dx + dy * dy).sqrt();
-        let step = (brush.size * 0.20).clamp(0.75, 4.0);
+        let size_px = brush.size.round().max(1.0) as i32;
+        let step = if brush.pixelated {
+            if size_px <= 2 {
+                0.5
+            } else {
+                (brush.size * 0.20).clamp(0.5, 2.5)
+            }
+        } else {
+            (brush.size * 0.20).clamp(0.75, 4.0)
+        };
         let steps = (dist / step).ceil().max(1.0) as u32;
 
         let mut dirty: Option<DirtyRect> = None;
+        let mut prev_snapped: Option<(i32, i32)> = None;
         for i in 0..=steps {
             let t = (i as f32) / (steps as f32);
-            if let Some(dab_rect) =
-                self.draw_dab(x0 + dx * t, y0 + dy * t, brush, alpha_lock, selection)
-            {
+            let px = x0 + dx * t;
+            let py = y0 + dy * t;
+            if brush.pixelated {
+                let key = (
+                    (Self::snap_pixel_center(px, size_px) * 2.0).round() as i32,
+                    (Self::snap_pixel_center(py, size_px) * 2.0).round() as i32,
+                );
+                if prev_snapped == Some(key) {
+                    continue;
+                }
+                prev_snapped = Some(key);
+            }
+            if let Some(dab_rect) = self.draw_dab(px, py, brush, alpha_lock, selection) {
                 dirty = Some(match dirty {
                     Some(prev) => prev.union(dab_rect),
                     None => dab_rect,
@@ -951,5 +1035,45 @@ mod tests {
         full.write_region_rgba(rect, &mut full_bytes);
         region_dst.write_region_rgba(rect, &mut region_bytes);
         assert_eq!(full_bytes, region_bytes);
+    }
+
+    #[test]
+    fn pixelated_brush_produces_no_halftone_edge_pixels() {
+        let mut buf = CanvasBuffer::new(24, 24);
+        let brush = BrushSettings {
+            mode: BrushMode::Brush,
+            color: Rgba::BLACK,
+            size: 5.0,
+            opacity: 1.0,
+            hardness: 0.1,
+            pixelated: true,
+            ..BrushSettings::default()
+        };
+        buf.draw_stroke_segment((3.2, 4.7), (19.8, 17.3), &brush, false, None)
+            .expect("pixelated stroke dirty rect");
+
+        let mut opaque_count = 0usize;
+        let (chunks, _) = buf.as_bytes().as_chunks::<4>();
+        for px in chunks {
+            let a = px[3];
+            assert!(
+                a == 0 || a == 255,
+                "expected binary alpha with pixelated=true, got {a}"
+            );
+            if a == 255 {
+                opaque_count += 1;
+            }
+        }
+        assert!(opaque_count > 20);
+
+        let eraser = BrushSettings {
+            mode: BrushMode::Eraser,
+            size: 1.0,
+            opacity: 1.0,
+            pixelated: true,
+            ..BrushSettings::default()
+        };
+        buf.draw_dab(10.3, 10.6, &eraser, false, None);
+        assert_eq!(buf.pixel(10, 10).unwrap().a, 0);
     }
 }
