@@ -31,6 +31,10 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ### Fixed
 - Sequential unique layer naming across deletions, manual renames, and duplicates (no longer reuses `layers.len() + 1` or creates duplicate names like two `Camada 2` layers), plus localized initial layer name at startup.
+- Keyboard shortcuts reliability (`clipboard_shortcuts: false` so `Ctrl+C`, `Ctrl+X`, and `Ctrl+V` always trigger app actions; `text_edit_focused()` instead of `egui_wants_keyboard_input()` so clicking buttons/panels never blocks shortcuts; non-text focus surrender).
+- `Space` tap now toggles Play/Pause animation (`Space + Drag` still pans canvas cleanly without toggling playback on release), plus `ArrowLeft`/`ArrowRight` frame stepping and arrow-key pixel nudging during active floating transforms.
+- Context-aware `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, and `Delete` across Canvas selections/transforms, Layers, and Timeline frames (plus Copy/Paste items in Layer and Timeline context menus).
+- Optimized large selection / `FloatingTransform` dragging via tight selection cropping (`copy_tight_from`), fast pure-translation pixel blit, row-incremental affine stepping, reusable scratch/underlay caches, and `DirtyRect` partial GPU uploads (`tex.set_partial`) once per UI frame.
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed

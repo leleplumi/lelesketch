@@ -230,7 +230,7 @@ impl Default for ShortcutMap {
         set(AppAction::FlipHorizontal, H, true, true, false);
         set(AppAction::FlipVertical, V, true, true, false);
 
-        set(AppAction::PlayPause, P, false, false, false);
+        set(AppAction::PlayPause, Space, false, false, false);
         set(AppAction::PrevFrame, Comma, false, false, false);
         set(AppAction::NextFrame, Period, false, false, false);
         set(AppAction::AddFrame, N, true, false, false);
@@ -242,6 +242,23 @@ impl Default for ShortcutMap {
 }
 
 impl ShortcutMap {
+    /// Returns true if `action` is bound directly to plain `Space`.
+    #[must_use]
+    pub(crate) fn is_plain_space(&self, action: AppAction) -> bool {
+        self.bindings
+            .get(&action)
+            .and_then(|opt| opt.as_ref())
+            .is_some_and(|b| b.egui_key() == Some(Key::Space) && !b.ctrl && !b.shift && !b.alt)
+    }
+
+    /// Returns true if any action is bound to `key + (ctrl, shift, alt)`.
+    #[must_use]
+    pub(crate) fn has_binding(&self, key: Key, ctrl: bool, shift: bool, alt: bool) -> bool {
+        self.bindings.values().flatten().any(|b| {
+            b.egui_key() == Some(key) && b.ctrl == ctrl && b.shift == shift && b.alt == alt
+        })
+    }
+
     /// Returns the display string for an action's shortcut, if bound.
     #[must_use]
     pub(crate) fn label(&self, action: AppAction) -> String {
@@ -279,6 +296,8 @@ impl ShortcutMap {
 /// Persistent user configuration (`config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct UserConfig {
+    #[serde(default)]
+    pub(crate) config_version: u32,
     pub(crate) language: String,
     pub(crate) palette: Vec<[u8; 4]>,
     pub(crate) shortcuts: ShortcutMap,
@@ -287,6 +306,7 @@ pub(crate) struct UserConfig {
 impl Default for UserConfig {
     fn default() -> Self {
         Self {
+            config_version: 2,
             language: "en".to_owned(),
             palette: default_palette()
                 .into_iter()
@@ -307,6 +327,7 @@ impl UserConfig {
             return Self::default();
         };
         let mut cfg: Self = serde_json::from_slice(&bytes).unwrap_or_default();
+        let mut needs_save = false;
         // Ensure newly added actions always exist in loaded shortcut maps.
         let defaults = ShortcutMap::default();
         for &action in &AppAction::ALL {
@@ -315,11 +336,26 @@ impl UserConfig {
                 .entry(action)
                 .or_insert_with(|| defaults.bindings.get(&action).cloned().flatten());
         }
+        // Upgrade v1 configs where PlayPause defaulted to P so Space controls playback.
+        if cfg.config_version < 2 {
+            let old_play = KeyBinding::new(Key::P, false, false, false);
+            if cfg.shortcuts.bindings.get(&AppAction::PlayPause) == Some(&Some(old_play)) {
+                cfg.shortcuts.rebind(
+                    AppAction::PlayPause,
+                    KeyBinding::new(Key::Space, false, false, false),
+                );
+            }
+            cfg.config_version = 2;
+            needs_save = true;
+        }
         if cfg.palette.is_empty() {
             cfg.palette = default_palette()
                 .into_iter()
                 .map(|c| [c.r, c.g, c.b, c.a])
                 .collect();
+        }
+        if needs_save {
+            cfg.save();
         }
         cfg
     }

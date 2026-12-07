@@ -8,7 +8,7 @@ use crate::theme::{
     ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE,
     TEXT_MUTED, TEXT_PRIMARY, docker_header, int_scrub_bar, scrub_bar,
 };
-use crate::{ActiveTool, LelesketchApp};
+use crate::{ActiveTool, AppClipboard, LelesketchApp, WorkRegion};
 
 impl LelesketchApp {
     pub(crate) fn render_right_dock(&mut self, ui: &mut egui::Ui) {
@@ -130,7 +130,7 @@ impl LelesketchApp {
 
     fn render_layers_docker(&mut self, ui: &mut egui::Ui) {
         docker_header(ui, self.t(TextKey::Layers));
-        egui::Frame::NONE
+        let frame_resp = egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 // Blend mode + Alpha Lock / Lock row
@@ -339,10 +339,28 @@ impl LelesketchApp {
                                     }
 
                                     let mut ctx_action: Option<u8> = None;
+                                    let can_paste_layer =
+                                        matches!(self.clipboard, Some(AppClipboard::Layer(_)));
                                     row_resp.context_menu(|ui| {
                                         if ui.button(self.language.text(TextKey::Rename)).clicked()
                                         {
                                             ctx_action = Some(1);
+                                            ui.close();
+                                        }
+                                        if ui.button(self.language.text(TextKey::Copy)).clicked() {
+                                            ctx_action = Some(7);
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                can_paste_layer,
+                                                egui::Button::new(
+                                                    self.language.text(TextKey::Paste),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            ctx_action = Some(8);
                                             ui.close();
                                         }
                                         if ui
@@ -416,6 +434,8 @@ impl LelesketchApp {
                                                 self.project.delete_active_layer();
                                                 toggled_vis = true;
                                             }
+                                            7 => self.copy_active_layer(),
+                                            8 => self.paste_clipboard(),
                                             _ => {}
                                         }
                                     }
@@ -537,6 +557,16 @@ impl LelesketchApp {
                     });
                 });
             });
+        let layers_rect = frame_resp.response.rect;
+        self.layers_panel_rect = Some(layers_rect);
+        if ui.input(|i| {
+            (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| layers_rect.contains(p))
+        }) {
+            self.last_region = WorkRegion::Layers;
+        }
     }
 
     fn render_presets_docker(&mut self, ui: &mut egui::Ui) {
@@ -582,7 +612,7 @@ impl LelesketchApp {
     }
 
     pub(crate) fn render_timeline_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("timeline_dock")
+        let panel_resp = egui::Panel::bottom("timeline_dock")
             .default_size(134.0)
             .frame(
                 egui::Frame::NONE
@@ -1205,7 +1235,24 @@ impl LelesketchApp {
                                     self.invalidate_full_canvas();
                                 }
 
+                                let can_paste_frame =
+                                    matches!(self.clipboard, Some(AppClipboard::Frame { .. }));
                                 resp.context_menu(|ui| {
+                                    if ui.button(self.t(TextKey::Copy)).clicked() {
+                                        self.copy_active_frame();
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            can_paste_frame,
+                                            egui::Button::new(self.t(TextKey::Paste)),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.paste_clipboard();
+                                        ui.close();
+                                    }
+                                    ui.separator();
                                     if ui.button(self.t(TextKey::NewKeyframe)).clicked() {
                                         self.project.insert_blank_keyframe();
                                         self.invalidate_full_canvas();
@@ -1239,6 +1286,16 @@ impl LelesketchApp {
                             });
                     });
             });
+        let tl_rect = panel_resp.response.rect;
+        self.timeline_panel_rect = Some(tl_rect);
+        if ui.input(|i| {
+            (i.pointer.primary_pressed() || i.pointer.secondary_pressed())
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| tl_rect.contains(p))
+        }) {
+            self.last_region = WorkRegion::Timeline;
+        }
     }
 }
 

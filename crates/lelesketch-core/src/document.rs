@@ -312,21 +312,63 @@ impl Project {
 
     /// Duplicates the active layer track above itself and selects the copy.
     pub fn duplicate_active_layer(&mut self) {
-        if let Some(mut cloned) = self.layers.get(self.active_layer).cloned() {
-            cloned.id = self.next_layer_id;
-            self.next_layer_id += 1;
-            let base_copy = format!("{} *", cloned.name);
-            let mut copy_name = base_copy.clone();
-            let mut suffix = 2u32;
-            while self.layer_name_exists(&copy_name) {
-                copy_name = format!("{base_copy} {suffix}");
-                suffix += 1;
-            }
-            cloned.name = copy_name;
-            let insert_idx = (self.active_layer + 1).min(self.layers.len());
-            self.layers.insert(insert_idx, cloned);
-            self.active_layer = insert_idx;
+        if let Some(cloned) = self.layers.get(self.active_layer).cloned() {
+            self.paste_layer(cloned);
         }
+    }
+
+    /// Inserts a copied layer track above the active layer with a fresh ID and unique name.
+    pub fn paste_layer(&mut self, mut layer: LayerTrack) {
+        layer.id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let base_copy = format!("{} *", layer.name);
+        let mut copy_name = base_copy.clone();
+        let mut suffix = 2u32;
+        while self.layer_name_exists(&copy_name) {
+            copy_name = format!("{base_copy} {suffix}");
+            suffix += 1;
+        }
+        layer.name = copy_name;
+        let insert_idx = (self.active_layer + 1).min(self.layers.len());
+        self.layers.insert(insert_idx, layer);
+        self.active_layer = insert_idx;
+    }
+
+    /// Captures the active frame's hold duration and keyframe cels across layers for clipboard copy.
+    #[must_use]
+    pub fn copy_frame_snapshot(&self) -> Option<(u32, Vec<(u64, CanvasBuffer)>)> {
+        let src_frame = self.active_frame;
+        let hold = self.frame_holds.get(src_frame).copied()?;
+        let mut cels = Vec::new();
+        for (idx, layer) in self.layers.iter().enumerate() {
+            if let Some(cel) = layer.cels.get(&src_frame) {
+                cels.push((layer.id, cel.clone()));
+            } else if idx == self.active_layer
+                && let Some((_, resolved)) = layer.resolved_cel(src_frame)
+            {
+                cels.push((layer.id, resolved.clone()));
+            }
+        }
+        Some((hold, cels))
+    }
+
+    /// Pastes a copied frame snapshot right after `active_frame` and selects it.
+    pub fn paste_frame_snapshot(&mut self, hold: u32, cels: &[(u64, CanvasBuffer)]) {
+        let insert_idx = (self.active_frame + 1).min(self.frame_holds.len());
+        self.frame_holds.insert(insert_idx, hold.max(1));
+        for layer in &mut self.layers {
+            layer.shift_cels_for_insert(insert_idx);
+            if let Some((_, buf)) = cels.iter().find(|(id, _)| *id == layer.id) {
+                layer.cels.insert(insert_idx, buf.clone());
+            }
+        }
+        if let Some(active) = self.layers.get_mut(self.active_layer)
+            && !active.cels.contains_key(&insert_idx)
+            && let Some((_, fallback)) = cels.first()
+        {
+            active.cels.insert(insert_idx, fallback.clone());
+        }
+        self.active_frame = insert_idx;
     }
 
     /// Deletes the active layer track if more than one layer exists.
@@ -679,11 +721,43 @@ impl Project {
         target: &mut CanvasBuffer,
         rect: DirtyRect,
     ) {
+        self.recomposite_region_inner(underlay, target, rect, None);
+    }
+
+    /// Recomposites `rect` using `underlay`, overriding the active layer pixels with `active_override`.
+    pub fn recomposite_region_with_active_override(
+        &self,
+        underlay: &CanvasBuffer,
+        target: &mut CanvasBuffer,
+        rect: DirtyRect,
+        active_override: &CanvasBuffer,
+    ) {
+        self.recomposite_region_inner(underlay, target, rect, Some(active_override));
+    }
+
+    fn recomposite_region_inner(
+        &self,
+        underlay: &CanvasBuffer,
+        target: &mut CanvasBuffer,
+        rect: DirtyRect,
+        active_override: Option<&CanvasBuffer>,
+    ) {
         target.copy_region_from(underlay, rect);
-        for layer in self.layers.iter().skip(self.active_layer) {
-            if layer.visible
-                && let Some((_, cel)) = layer.resolved_cel(self.active_frame)
+        for (offset, layer) in self.layers.iter().skip(self.active_layer).enumerate() {
+            if !layer.visible {
+                continue;
+            }
+            if offset == 0
+                && let Some(override_buf) = active_override
             {
+                target.composite_region_over(
+                    override_buf,
+                    rect,
+                    layer.opacity,
+                    None,
+                    layer.blend_mode,
+                );
+            } else if let Some((_, cel)) = layer.resolved_cel(self.active_frame) {
                 target.composite_region_over(cel, rect, layer.opacity, None, layer.blend_mode);
             }
         }
@@ -825,5 +899,31 @@ mod tests {
         project.active_layer = 2;
         project.duplicate_active_layer();
         assert_eq!(project.layers[3].name, "Camada 6 * 2");
+    }
+
+    #[test]
+    fn copy_and_paste_frame_snapshot_preserves_hold_and_cels() {
+        let mut project = Project::new(8, 8);
+        project.layers[0]
+            .cels
+            .get_mut(&0)
+            .unwrap()
+            .fill(Rgba::new(25, 140, 220, 255));
+        project.frame_holds[0] = 3;
+        let (hold, cels) = project.copy_frame_snapshot().expect("snapshot");
+        project.paste_frame_snapshot(hold, &cels);
+        assert_eq!(project.frame_count(), 2);
+        assert_eq!(project.active_frame, 1);
+        assert_eq!(project.frame_holds[1], 3);
+        assert_eq!(
+            project.layers[0]
+                .resolved_cel(1)
+                .unwrap()
+                .1
+                .pixel(0, 0)
+                .unwrap()
+                .g,
+            140
+        );
     }
 }

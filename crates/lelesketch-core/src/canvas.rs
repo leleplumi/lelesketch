@@ -286,6 +286,11 @@ impl CanvasBuffer {
     }
 
     #[must_use]
+    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.pixels
+    }
+
+    #[must_use]
     pub const fn full_rect(&self) -> DirtyRect {
         DirtyRect {
             x: 0,
@@ -794,6 +799,17 @@ impl CanvasBuffer {
         self.composite_over_with_mode(src, opacity, tint, BlendMode::Normal);
     }
 
+    /// Clears only the pixels within `rect` to transparent zero.
+    pub fn clear_region(&mut self, rect: DirtyRect) {
+        let row_bytes = (rect.width as usize) * 4;
+        for row in 0..rect.height {
+            let y = (rect.y + row) as usize;
+            let start = (y * self.width as usize + rect.x as usize) * 4;
+            let end = start + row_bytes;
+            self.pixels[start..end].fill(0);
+        }
+    }
+
     /// Copies only the pixels within `rect` from `src` into `self`.
     pub fn copy_region_from(&mut self, src: &Self, rect: DirtyRect) {
         if self.width != src.width || self.height != src.height {
@@ -825,6 +841,8 @@ impl CanvasBuffer {
             return;
         }
 
+        let fast_opaque_copy =
+            tint.is_none() && blend_mode == BlendMode::Normal && opacity >= 0.999;
         let row_bytes = (rect.width as usize) * 4;
         for row in 0..rect.height {
             let y = (rect.y + row) as usize;
@@ -835,6 +853,10 @@ impl CanvasBuffer {
             let (src_chunks, _) = src.pixels[start..end].as_chunks::<4>();
             for (dst_px, src_px) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
                 if src_px[3] == 0 {
+                    continue;
+                }
+                if fast_opaque_copy && src_px[3] == 255 {
+                    *dst_px = *src_px;
                     continue;
                 }
                 let src_a = (f32::from(src_px[3]) / 255.0) * opacity;

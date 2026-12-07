@@ -183,6 +183,60 @@ impl SelectionMask {
         segments
     }
 
+    /// Copies the selected pixels into a tight buffer matching non-transparent bounds.
+    ///
+    /// Returns `(buffer, origin_x, origin_y)`.
+    #[must_use]
+    pub fn copy_tight_from(&self, src: &CanvasBuffer) -> Option<(CanvasBuffer, u32, u32)> {
+        if src.width() != self.width || src.height() != self.height {
+            return None;
+        }
+        let mut min_x = u32::MAX;
+        let mut min_y = u32::MAX;
+        let mut max_x = 0u32;
+        let mut max_y = 0u32;
+
+        let src_bytes = src.as_bytes();
+        let stride = self.width as usize;
+        for sy in self.bounds.y..(self.bounds.y + self.bounds.height) {
+            let row_off = (sy as usize) * stride;
+            for sx in self.bounds.x..(self.bounds.x + self.bounds.width) {
+                let m_idx = row_off + sx as usize;
+                if self.mask[m_idx] && src_bytes[m_idx * 4 + 3] > 0 {
+                    min_x = min_x.min(sx);
+                    min_y = min_y.min(sy);
+                    max_x = max_x.max(sx);
+                    max_y = max_y.max(sy);
+                }
+            }
+        }
+
+        if min_x > max_x || min_y > max_y {
+            return None;
+        }
+        let w = max_x - min_x + 1;
+        let h = max_y - min_y + 1;
+        let mut out = CanvasBuffer::new(w, h);
+        let out_bytes = out.as_bytes_mut();
+        for ly in 0..h {
+            let sy = min_y + ly;
+            let src_row_off = (sy as usize) * stride;
+            let out_row_off = (ly as usize) * (w as usize);
+            for lx in 0..w {
+                let sx = min_x + lx;
+                let m_idx = src_row_off + sx as usize;
+                if self.mask[m_idx] {
+                    let s_i = m_idx * 4;
+                    if src_bytes[s_i + 3] > 0 {
+                        let d_i = (out_row_off + lx as usize) * 4;
+                        out_bytes[d_i..d_i + 4].copy_from_slice(&src_bytes[s_i..s_i + 4]);
+                    }
+                }
+            }
+        }
+        Some((out, min_x, min_y))
+    }
+
     /// Copies the selected pixels into a tight buffer matching `self.bounds`.
     #[must_use]
     pub fn copy_from(&self, src: &CanvasBuffer) -> Option<CanvasBuffer> {
@@ -267,9 +321,9 @@ impl FloatingTransform {
     ) -> Option<Self> {
         let bounds = match selection {
             Some(sel) => {
-                let content = sel.copy_from(buf)?;
+                let (content, min_x, min_y) = sel.copy_tight_from(buf)?;
                 sel.clear_on(buf);
-                return Some(Self::new(content, sel.bounds.x as f32, sel.bounds.y as f32));
+                return Some(Self::new(content, min_x as f32, min_y as f32));
             }
             None => buf.content_bounds()?,
         };
@@ -331,13 +385,34 @@ impl FloatingTransform {
         )
     }
 
-    /// Alpha-composites the transformed buffer onto `dst` using bilinear sampling.
+    /// Alpha-composites the transformed buffer onto `dst` using fast translation or bilinear sampling.
     pub fn render_into(&self, dst: &mut CanvasBuffer, opacity: f32) -> Option<DirtyRect> {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            return None;
+        }
+
+        let is_pure_translation = self.rotation_rad.abs() < 1e-5
+            && (self.scale_x - 1.0).abs() < 1e-4
+            && (self.scale_y - 1.0).abs() < 1e-4
+            && !self.flip_x
+            && !self.flip_y;
+
+        if is_pure_translation {
+            return self.render_translation_into(dst, opacity);
+        }
+
         let bounds = self.world_bounds(dst.width(), dst.height())?;
         let (cx, cy) = self.center();
         let (sin_a, cos_a) = (-self.rotation_rad).sin_cos();
-        let src_w = self.content.width() as f32;
-        let src_h = self.content.height() as f32;
+        let sw_u = self.content.width() as usize;
+        let sh_u = self.content.height() as usize;
+        let dw_u = dst.width() as usize;
+        if sw_u == 0 || sh_u == 0 || dw_u == 0 {
+            return None;
+        }
+        let src_w = sw_u as f32;
+        let src_h = sh_u as f32;
         let inv_sx = if self.scale_x.abs() > 1e-4 {
             1.0 / self.scale_x
         } else {
@@ -349,30 +424,148 @@ impl FloatingTransform {
             0.0
         };
 
+        let du_base = cos_a * inv_sx;
+        let dv_base = sin_a * inv_sy;
+        let du_dx = if self.flip_x { -du_base } else { du_base };
+        let dv_dx = if self.flip_y { -dv_base } else { dv_base };
+
+        let src_bytes = self.content.as_bytes();
+        let dst_bytes = dst.as_bytes_mut();
+        let start_dx = (bounds.x as f32 + 0.5) - cx;
+
         for py in bounds.y..(bounds.y + bounds.height) {
             let dy = (py as f32 + 0.5) - cy;
-            for px in bounds.x..(bounds.x + bounds.width) {
-                let dx = (px as f32 + 0.5) - cx;
-                let rx = dx * cos_a - dy * sin_a;
-                let ry = dx * sin_a + dy * cos_a;
-                let mut u = rx * inv_sx + src_w * 0.5;
-                let mut v = ry * inv_sy + src_h * 0.5;
-                if self.flip_x {
-                    u = src_w - u;
-                }
-                if self.flip_y {
-                    v = src_h - v;
-                }
+            let rx0 = start_dx * cos_a - dy * sin_a;
+            let ry0 = start_dx * sin_a + dy * cos_a;
+            let mut u = rx0 * inv_sx + src_w * 0.5;
+            let mut v = ry0 * inv_sy + src_h * 0.5;
+            if self.flip_x {
+                u = src_w - u;
+            }
+            if self.flip_y {
+                v = src_h - v;
+            }
+
+            let dst_row_start = ((py as usize) * dw_u + (bounds.x as usize)) * 4;
+            let dst_row_end = dst_row_start + (bounds.width as usize) * 4;
+            let (dst_chunks, _) = dst_bytes[dst_row_start..dst_row_end].as_chunks_mut::<4>();
+
+            for dst_px in dst_chunks {
                 if u >= 0.0 && u < src_w && v >= 0.0 && v < src_h {
-                    let sample = self.content.sample_bilinear(u, v);
-                    if sample.a > 0 {
-                        dst.blend_pixel_at(px, py, sample, opacity);
+                    let sample = sample_bilinear_bytes(src_bytes, sw_u, sh_u, u, v);
+                    if sample[3] > 0 {
+                        blend_rgba_over(dst_px, sample, opacity);
                     }
                 }
+                u += du_dx;
+                v += dv_dx;
             }
         }
         Some(bounds)
     }
+
+    fn render_translation_into(&self, dst: &mut CanvasBuffer, opacity: f32) -> Option<DirtyRect> {
+        let ox = (self.origin_x + self.translate_x).round() as i32;
+        let oy = (self.origin_y + self.translate_y).round() as i32;
+        let sw = self.content.width() as i32;
+        let sh = self.content.height() as i32;
+        let dw = dst.width() as i32;
+        let dh = dst.height() as i32;
+        let x0 = ox.max(0);
+        let y0 = oy.max(0);
+        let x1 = (ox + sw).min(dw);
+        let y1 = (oy + sh).min(dh);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+
+        let sw_u = self.content.width() as usize;
+        let dw_u = dst.width() as usize;
+        let copy_w = (x1 - x0) as usize;
+        let sx0 = (x0 - ox) as usize;
+        let dx0 = x0 as usize;
+        let fast_opaque = opacity >= 0.999;
+
+        let src_bytes = self.content.as_bytes();
+        let dst_bytes = dst.as_bytes_mut();
+
+        for py in y0..y1 {
+            let sy = (py - oy) as usize;
+            let s_start = (sy * sw_u + sx0) * 4;
+            let d_start = ((py as usize) * dw_u + dx0) * 4;
+            let span = copy_w * 4;
+            let (src_chunks, _) = src_bytes[s_start..s_start + span].as_chunks::<4>();
+            let (dst_chunks, _) = dst_bytes[d_start..d_start + span].as_chunks_mut::<4>();
+
+            for (d_px, s_px) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                if s_px[3] == 0 {
+                    continue;
+                }
+                if fast_opaque && s_px[3] == 255 {
+                    *d_px = *s_px;
+                } else {
+                    blend_rgba_over(d_px, *s_px, opacity);
+                }
+            }
+        }
+
+        DirtyRect::from_inclusive_bounds(x0, y0, x1 - 1, y1 - 1, dst.width(), dst.height())
+    }
+}
+
+#[inline]
+fn sample_bilinear_bytes(bytes: &[u8], w: usize, h: usize, x: f32, y: f32) -> [u8; 4] {
+    let sx = (x - 0.5).clamp(0.0, (w - 1) as f32);
+    let sy = (y - 0.5).clamp(0.0, (h - 1) as f32);
+    let x0 = sx.floor() as usize;
+    let y0 = sy.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = sx - x0 as f32;
+    let ty = sy - y0 as f32;
+
+    let row0 = y0 * w;
+    let row1 = y1 * w;
+    let i00 = (row0 + x0) * 4;
+    let i10 = (row0 + x1) * 4;
+    let i01 = (row1 + x0) * 4;
+    let i11 = (row1 + x1) * 4;
+
+    let w00 = (1.0 - tx) * (1.0 - ty);
+    let w10 = tx * (1.0 - ty);
+    let w01 = (1.0 - tx) * ty;
+    let w11 = tx * ty;
+
+    let mut out = [0u8; 4];
+    for c in 0..4 {
+        let v = f32::from(bytes[i00 + c]) * w00
+            + f32::from(bytes[i10 + c]) * w10
+            + f32::from(bytes[i01 + c]) * w01
+            + f32::from(bytes[i11 + c]) * w11;
+        out[c] = v.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+#[inline]
+fn blend_rgba_over(dst: &mut [u8; 4], src: [u8; 4], opacity: f32) {
+    let src_a = (f32::from(src[3]) / 255.0) * opacity;
+    if src_a <= 0.0 {
+        return;
+    }
+    let dst_a = f32::from(dst[3]) / 255.0;
+    let out_a = src_a + dst_a * (1.0 - src_a);
+    if out_a <= 0.0 {
+        *dst = [0; 4];
+        return;
+    }
+    let inv_out = 1.0 / out_a;
+    let dst_term = dst_a * (1.0 - src_a);
+    for c in 0..3 {
+        let premul = f32::from(src[c]) * src_a + f32::from(dst[c]) * dst_term;
+        dst[c] = (premul * inv_out).round().clamp(0.0, 255.0) as u8;
+    }
+    dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
 #[cfg(test)]
@@ -410,5 +603,18 @@ mod tests {
         let sel = SelectionMask::from_rect(2, 2, 6, 6, 12, 12).expect("rect sel");
         let segs = sel.boundary_segments();
         assert_eq!(segs.len(), 4);
+    }
+
+    #[test]
+    fn copy_tight_from_trims_empty_padding() {
+        let mut buf = CanvasBuffer::new(32, 32);
+        buf.set_pixel_unchecked(10, 12, Rgba::new(0, 120, 255, 255));
+        buf.set_pixel_unchecked(14, 15, Rgba::new(255, 80, 0, 255));
+        let sel = SelectionMask::from_rect(0, 0, 31, 31, 32, 32).expect("full sel");
+        let (tight, ox, oy) = sel.copy_tight_from(&buf).expect("tight crop");
+        assert_eq!((ox, oy), (10, 12));
+        assert_eq!((tight.width(), tight.height()), (5, 4));
+        assert_eq!(tight.pixel(0, 0).unwrap().b, 255);
+        assert_eq!(tight.pixel(4, 3).unwrap().r, 255);
     }
 }

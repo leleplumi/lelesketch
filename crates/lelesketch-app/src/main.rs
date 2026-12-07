@@ -16,8 +16,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use icons::{IconKind, icon_button};
 use lelesketch_core::{
     BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, FloatingTransform,
-    HistoryStack, Language, PixelDelta, PressureMode, Project, Rgba, SelectionMask, StrokeRecorder,
-    TextKey,
+    HistoryStack, Language, LayerTrack, PixelDelta, PressureMode, Project, Rgba, SelectionMask,
+    StrokeRecorder, TextKey,
 };
 use settings::SettingsTab;
 use shortcuts::{AppAction, ShortcutMap, UserConfig};
@@ -32,6 +32,7 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([920.0, 620.0])
             .with_title("lelesketch"),
+        clipboard_shortcuts: false,
         ..Default::default()
     };
 
@@ -65,6 +66,28 @@ enum TransformDragMode {
     Rotate,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum WorkRegion {
+    #[default]
+    Canvas,
+    Layers,
+    Timeline,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum AppClipboard {
+    Pixels {
+        buf: CanvasBuffer,
+        x: f32,
+        y: f32,
+    },
+    Layer(LayerTrack),
+    Frame {
+        hold: u32,
+        cels: Vec<(u64, CanvasBuffer)>,
+    },
+}
+
 type BoundarySegment = ((u32, u32), (u32, u32));
 
 pub(crate) struct LelesketchApp {
@@ -92,10 +115,13 @@ pub(crate) struct LelesketchApp {
     rect_select_anchor: Option<Pos2>,
     rect_select_current: Option<Pos2>,
     lasso_points: Vec<Pos2>,
-    pub(crate) clipboard: Option<(CanvasBuffer, f32, f32)>,
+    pub(crate) clipboard: Option<AppClipboard>,
     pub(crate) floating_transform: Option<FloatingTransform>,
     transform_snapshot: Option<(u64, usize, CanvasBuffer)>,
     transform_drag: Option<(TransformDragMode, Pos2)>,
+    pub(crate) xform_dirty: bool,
+    xform_last_bounds: Option<DirtyRect>,
+    xform_scratch: CanvasBuffer,
     ruler_anchor: Option<Pos2>,
     ruler_current: Option<Pos2>,
     pub(crate) quick_popup_pos: Option<Pos2>,
@@ -108,6 +134,12 @@ pub(crate) struct LelesketchApp {
     pub(crate) timeline_scrubbing: bool,
     pub(crate) timeline_hold_drag: Option<(usize, f32, u32)>,
     pub(crate) timeline_reorder_drag: Option<usize>,
+    pub(crate) last_region: WorkRegion,
+    pub(crate) layers_panel_rect: Option<Rect>,
+    pub(crate) timeline_panel_rect: Option<Rect>,
+    pub(crate) canvas_viewport_rect: Option<Rect>,
+    space_was_down: bool,
+    space_pan_used: bool,
     canvas_texture: Option<egui::TextureHandle>,
     underlay_cache: Option<CanvasBuffer>,
     composite_cache: Option<CanvasBuffer>,
@@ -183,6 +215,9 @@ impl LelesketchApp {
             floating_transform: None,
             transform_snapshot: None,
             transform_drag: None,
+            xform_dirty: false,
+            xform_last_bounds: None,
+            xform_scratch: CanvasBuffer::new(960, 540),
             ruler_anchor: None,
             ruler_current: None,
             quick_popup_pos: None,
@@ -195,6 +230,12 @@ impl LelesketchApp {
             timeline_scrubbing: false,
             timeline_hold_drag: None,
             timeline_reorder_drag: None,
+            last_region: WorkRegion::Canvas,
+            layers_panel_rect: None,
+            timeline_panel_rect: None,
+            canvas_viewport_rect: None,
+            space_was_down: false,
+            space_pan_used: false,
             canvas_texture: None,
             underlay_cache: None,
             composite_cache: None,
@@ -221,6 +262,7 @@ impl LelesketchApp {
 
     pub(crate) fn save_config(&self) {
         let cfg = UserConfig {
+            config_version: 2,
             language: match self.language {
                 Language::En => "en".to_owned(),
                 Language::PtBr => "pt-BR".to_owned(),
@@ -260,6 +302,8 @@ impl LelesketchApp {
     pub(crate) fn invalidate_full_canvas(&mut self) {
         self.full_rebuild_needed = true;
         self.pending_dirty = None;
+        self.xform_dirty = false;
+        self.xform_last_bounds = None;
     }
 
     pub(crate) fn set_fg_color(&mut self, color: Rgba) {
@@ -339,6 +383,8 @@ impl LelesketchApp {
             }
             if let Some(xform) = FloatingTransform::lift_from_buffer(cel, sel.as_ref()) {
                 self.transform_snapshot = Some((layer_id, self.project.active_frame, before_buf));
+                self.xform_dirty = true;
+                self.xform_last_bounds = None;
                 self.floating_transform = Some(xform);
                 self.invalidate_full_canvas();
             }
@@ -351,6 +397,8 @@ impl LelesketchApp {
         };
         let snapshot = self.transform_snapshot.take();
         self.transform_drag = None;
+        self.xform_dirty = false;
+        self.xform_last_bounds = None;
 
         if let Some((layer_id, frame_idx, before_buf)) = snapshot
             && let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == layer_id)
@@ -378,6 +426,8 @@ impl LelesketchApp {
             return;
         };
         self.transform_drag = None;
+        self.xform_dirty = false;
+        self.xform_last_bounds = None;
         if let Some((layer_id, frame_idx, before_buf)) = self.transform_snapshot.take()
             && let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == layer_id)
         {
@@ -386,13 +436,51 @@ impl LelesketchApp {
         self.invalidate_full_canvas();
     }
 
+    fn delete_floating_transform(&mut self) {
+        let Some(_) = self.floating_transform.take() else {
+            return;
+        };
+        self.transform_drag = None;
+        self.xform_dirty = false;
+        self.xform_last_bounds = None;
+        if let Some((layer_id, frame_idx, before_buf)) = self.transform_snapshot.take()
+            && let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == layer_id)
+            && let Some(cel) = layer.cels.get(&frame_idx)
+        {
+            let before_rgba = before_buf.as_bytes().to_vec();
+            let after_rgba = cel.as_bytes().to_vec();
+            if before_rgba != after_rgba {
+                self.history.push(PixelDelta {
+                    layer_id,
+                    frame_idx,
+                    rect: cel.full_rect(),
+                    before_rgba,
+                    after_rgba,
+                });
+            }
+        }
+        self.invalidate_full_canvas();
+    }
+
     pub(crate) fn copy_selection(&mut self) {
+        if let Some(xform) = &self.floating_transform {
+            self.clipboard = Some(AppClipboard::Pixels {
+                buf: xform.content.clone(),
+                x: xform.origin_x + xform.translate_x,
+                y: xform.origin_y + xform.translate_y,
+            });
+            return;
+        }
         let Some(cel) = self.project.active_cel_ref() else {
             return;
         };
         if let Some(sel) = &self.selection {
-            if let Some(copied) = sel.copy_from(cel) {
-                self.clipboard = Some((copied, sel.bounds.x as f32, sel.bounds.y as f32));
+            if let Some((copied, ox, oy)) = sel.copy_tight_from(cel) {
+                self.clipboard = Some(AppClipboard::Pixels {
+                    buf: copied,
+                    x: ox as f32,
+                    y: oy as f32,
+                });
             }
         } else if let Some(bounds) = cel.content_bounds() {
             let full_sel = SelectionMask::from_rect(
@@ -404,16 +492,22 @@ impl LelesketchApp {
                 self.project.height,
             );
             if let Some(sel) = full_sel
-                && let Some(copied) = sel.copy_from(cel)
+                && let Some((copied, ox, oy)) = sel.copy_tight_from(cel)
             {
-                self.clipboard = Some((copied, bounds.x as f32, bounds.y as f32));
+                self.clipboard = Some(AppClipboard::Pixels {
+                    buf: copied,
+                    x: ox as f32,
+                    y: oy as f32,
+                });
             }
         }
     }
 
     pub(crate) fn cut_selection(&mut self) {
         self.copy_selection();
-        if self.selection.is_some() {
+        if self.floating_transform.is_some() {
+            self.delete_floating_transform();
+        } else if self.selection.is_some() {
             self.delete_selection_pixels();
         } else if let Some(delta) = self.project.clear_active_cel() {
             self.history.push(delta);
@@ -422,6 +516,10 @@ impl LelesketchApp {
     }
 
     fn delete_selection_pixels(&mut self) {
+        if self.floating_transform.is_some() {
+            self.delete_floating_transform();
+            return;
+        }
         let Some(sel) = self.selection.clone() else {
             return;
         };
@@ -454,25 +552,119 @@ impl LelesketchApp {
     }
 
     pub(crate) fn paste_clipboard(&mut self) {
-        let Some((buf, ox, oy)) = self.clipboard.clone() else {
+        let Some(item) = self.clipboard.clone() else {
             return;
         };
-        self.commit_floating_transform();
-        self.clear_selection();
-        let frame_idx = self.project.active_frame;
-        let resolved = self
-            .project
-            .active_cel_ref()
-            .cloned()
-            .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
-        if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
-            if !cel.has_ink() && resolved.has_ink() {
-                *cel = resolved;
+        match item {
+            AppClipboard::Pixels { buf, x, y } => {
+                self.commit_floating_transform();
+                self.clear_selection();
+                let frame_idx = self.project.active_frame;
+                let resolved =
+                    self.project.active_cel_ref().cloned().unwrap_or_else(|| {
+                        CanvasBuffer::new(self.project.width, self.project.height)
+                    });
+                if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
+                    if !cel.has_ink() && resolved.has_ink() {
+                        *cel = resolved;
+                    }
+                    self.transform_snapshot = Some((layer_id, frame_idx, cel.clone()));
+                    self.floating_transform = Some(FloatingTransform::new(buf, x + 12.0, y + 12.0));
+                    self.xform_dirty = true;
+                    self.xform_last_bounds = None;
+                    self.tool = ActiveTool::MoveTransform;
+                    self.invalidate_full_canvas();
+                }
             }
-            self.transform_snapshot = Some((layer_id, frame_idx, cel.clone()));
-            self.floating_transform = Some(FloatingTransform::new(buf, ox + 12.0, oy + 12.0));
-            self.tool = ActiveTool::MoveTransform;
-            self.invalidate_full_canvas();
+            AppClipboard::Layer(layer) => {
+                self.commit_floating_transform();
+                self.project.paste_layer(layer);
+                self.invalidate_full_canvas();
+            }
+            AppClipboard::Frame { hold, cels } => {
+                self.commit_floating_transform();
+                self.project.paste_frame_snapshot(hold, &cels);
+                self.invalidate_full_canvas();
+            }
+        }
+    }
+
+    pub(crate) fn copy_active_layer(&mut self) {
+        if let Some(layer) = self.project.active_layer_ref() {
+            self.clipboard = Some(AppClipboard::Layer(layer.clone()));
+        }
+    }
+
+    pub(crate) fn copy_active_frame(&mut self) {
+        if let Some((hold, cels)) = self.project.copy_frame_snapshot() {
+            self.clipboard = Some(AppClipboard::Frame { hold, cels });
+        }
+    }
+
+    fn target_region(&self, ctx: &egui::Context) -> WorkRegion {
+        if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            if self.layers_panel_rect.is_some_and(|r| r.contains(pos)) {
+                return WorkRegion::Layers;
+            }
+            if self.timeline_panel_rect.is_some_and(|r| r.contains(pos)) {
+                return WorkRegion::Timeline;
+            }
+            if self.canvas_viewport_rect.is_some_and(|r| r.contains(pos)) {
+                return WorkRegion::Canvas;
+            }
+        }
+        self.last_region
+    }
+
+    fn perform_context_copy(&mut self, ctx: &egui::Context) {
+        match self.target_region(ctx) {
+            WorkRegion::Layers => self.copy_active_layer(),
+            WorkRegion::Timeline => self.copy_active_frame(),
+            WorkRegion::Canvas => self.copy_selection(),
+        }
+    }
+
+    fn perform_context_cut(&mut self, ctx: &egui::Context) {
+        match self.target_region(ctx) {
+            WorkRegion::Layers => {
+                self.copy_active_layer();
+                if self.project.layers.len() > 1 {
+                    self.commit_floating_transform();
+                    self.project.delete_active_layer();
+                    self.invalidate_full_canvas();
+                }
+            }
+            WorkRegion::Timeline => {
+                self.copy_active_frame();
+                if self.project.frame_count() > 1 {
+                    self.commit_floating_transform();
+                    self.is_playing = false;
+                    self.project.delete_active_frame();
+                    self.invalidate_full_canvas();
+                }
+            }
+            WorkRegion::Canvas => self.cut_selection(),
+        }
+    }
+
+    fn perform_context_delete(&mut self, ctx: &egui::Context) {
+        match self.target_region(ctx) {
+            WorkRegion::Layers => {
+                if self.project.layers.len() > 1 {
+                    self.commit_floating_transform();
+                    self.project.delete_active_layer();
+                    self.invalidate_full_canvas();
+                }
+            }
+            WorkRegion::Timeline => {
+                if self.project.frame_count() > 1 {
+                    self.commit_floating_transform();
+                    self.is_playing = false;
+                    self.project.delete_active_frame();
+                    self.invalidate_full_canvas();
+                }
+            }
+            WorkRegion::Canvas => self.delete_selection_pixels(),
         }
     }
 
@@ -528,16 +720,93 @@ impl LelesketchApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.rebinding_action.is_some() {
+        if self.rebinding_action.is_some() {
             return;
         }
-        let (enter_pressed, esc_pressed, actions) = ctx.input(|i| {
+        let text_editing =
+            ctx.text_edit_focused() || self.text_anchor.is_some() || self.renaming_layer.is_some();
+        if text_editing {
+            // Since NativeOptions::clipboard_shortcuts is false, forward Copy/Cut for TextEdit widgets.
+            ctx.input_mut(|i| {
+                let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+                if cmd && !i.modifiers.shift && !i.modifiers.alt && i.key_pressed(egui::Key::C) {
+                    i.events.push(egui::Event::Copy);
+                } else if cmd
+                    && !i.modifiers.shift
+                    && !i.modifiers.alt
+                    && i.key_pressed(egui::Key::X)
+                {
+                    i.events.push(egui::Event::Cut);
+                }
+            });
+            return;
+        }
+
+        let space_is_play_pause = self.shortcuts.is_plain_space(AppAction::PlayPause);
+        let (
+            enter_pressed,
+            esc_pressed,
+            space_down,
+            space_pressed_clean,
+            ctrl_y_pressed,
+            arrow_nudge,
+            actions,
+        ) = ctx.input(|i| {
+            let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+            let ctrl_y = cmd
+                && !i.modifiers.shift
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::Y)
+                && !self.shortcuts.has_binding(egui::Key::Y, true, false, false);
+            let mut dx = 0_i32;
+            let mut dy = 0_i32;
+            if i.key_pressed(egui::Key::ArrowLeft) {
+                dx -= 1;
+            }
+            if i.key_pressed(egui::Key::ArrowRight) {
+                dx += 1;
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                dy -= 1;
+            }
+            if i.key_pressed(egui::Key::ArrowDown) {
+                dy += 1;
+            }
+            let nudge = if dx != 0 || dy != 0 {
+                Some((dx, dy, i.modifiers.shift, cmd || i.modifiers.alt))
+            } else {
+                None
+            };
             (
                 i.key_pressed(egui::Key::Enter),
                 i.key_pressed(egui::Key::Escape),
+                i.key_down(egui::Key::Space),
+                i.key_pressed(egui::Key::Space) && i.modifiers.is_none(),
+                ctrl_y,
+                nudge,
                 self.shortcuts.triggered(i),
             )
         });
+
+        // Prevent previously clicked buttons/toggles from intercepting Space or Enter.
+        if (space_down || enter_pressed || !actions.is_empty())
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+
+        if space_is_play_pause {
+            if space_pressed_clean {
+                self.space_was_down = true;
+                self.space_pan_used = false;
+            }
+            if !space_down && self.space_was_down {
+                self.space_was_down = false;
+                if !self.space_pan_used {
+                    self.execute_action(ctx, AppAction::PlayPause);
+                }
+            }
+        }
 
         if enter_pressed && self.floating_transform.is_some() {
             self.commit_floating_transform();
@@ -556,12 +825,34 @@ impl LelesketchApp {
             return;
         }
 
+        if ctrl_y_pressed {
+            self.perform_redo();
+        }
+
         for action in actions {
-            self.execute_action(action);
+            if space_is_play_pause && action == AppAction::PlayPause {
+                continue;
+            }
+            self.execute_action(ctx, action);
+        }
+
+        if let Some((dx, dy, shift, has_cmd_or_alt)) = arrow_nudge {
+            if let Some(xform) = &mut self.floating_transform {
+                let step = if shift { 10.0 } else { 1.0 };
+                xform.translate_x += (dx as f32) * step;
+                xform.translate_y += (dy as f32) * step;
+                self.xform_dirty = true;
+            } else if !has_cmd_or_alt && !shift {
+                if dx < 0 {
+                    self.execute_action(ctx, AppAction::PrevFrame);
+                } else if dx > 0 {
+                    self.execute_action(ctx, AppAction::NextFrame);
+                }
+            }
         }
     }
 
-    fn execute_action(&mut self, action: AppAction) {
+    fn execute_action(&mut self, ctx: &egui::Context, action: AppAction) {
         match action {
             AppAction::ToolBrush => self.select_tool(ActiveTool::Brush),
             AppAction::ToolEraser => {
@@ -601,8 +892,8 @@ impl LelesketchApp {
             AppAction::ZoomOut => self.apply_zoom_at(self.zoom * 0.8, self.last_viewport_center),
             AppAction::Undo => self.perform_undo(),
             AppAction::Redo => self.perform_redo(),
-            AppAction::Copy => self.copy_selection(),
-            AppAction::Cut => self.cut_selection(),
+            AppAction::Copy => self.perform_context_copy(ctx),
+            AppAction::Cut => self.perform_context_cut(ctx),
             AppAction::Paste => self.paste_clipboard(),
             AppAction::SelectAll => {
                 let sel = SelectionMask::from_rect(
@@ -616,9 +907,11 @@ impl LelesketchApp {
                 self.set_selection(sel);
             }
             AppAction::Deselect => self.clear_selection(),
-            AppAction::DeleteSelection => self.delete_selection_pixels(),
+            AppAction::DeleteSelection => self.perform_context_delete(ctx),
             AppAction::ClearCel => {
-                if self.selection.is_some() {
+                if self.floating_transform.is_some() {
+                    self.delete_floating_transform();
+                } else if self.selection.is_some() {
                     self.delete_selection_pixels();
                 } else if let Some(delta) = self.project.clear_active_cel() {
                     self.history.push(delta);
@@ -709,54 +1002,42 @@ impl LelesketchApp {
         } else {
             egui::TextureOptions::LINEAR
         };
-
-        if self.floating_transform.is_some() {
-            let mut composite = self.project.render_underlay(!self.is_playing);
-            for (idx, layer) in self
-                .project
-                .layers
-                .iter()
-                .enumerate()
-                .skip(self.project.active_layer)
-            {
-                if !layer.visible {
-                    continue;
-                }
-                let mut cel = layer
-                    .resolved_cel(self.project.active_frame)
-                    .map(|(_, b)| b.clone())
-                    .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
-                if idx == self.project.active_layer
-                    && let Some(xform) = &self.floating_transform
-                {
-                    xform.render_into(&mut cel, 1.0);
-                }
-                composite.composite_over_with_mode(&cel, layer.opacity, None, layer.blend_mode);
-            }
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [composite.width() as usize, composite.height() as usize],
-                composite.as_bytes(),
-            );
-            match &mut self.canvas_texture {
-                Some(tex) => tex.set(image, tex_opts),
-                None => {
-                    self.canvas_texture =
-                        Some(ctx.load_texture("canvas_composite", image, tex_opts));
-                }
-            }
-            self.composite_cache = Some(composite);
-            self.full_rebuild_needed = false;
-            self.pending_dirty = None;
-            return;
+        let w = self.project.width;
+        let h = self.project.height;
+        if self.xform_scratch.width() != w || self.xform_scratch.height() != h {
+            self.xform_scratch = CanvasBuffer::new(w, h);
         }
 
         if self.full_rebuild_needed || self.canvas_texture.is_none() {
             let underlay = self.project.render_underlay(!self.is_playing);
             let mut composite = underlay.clone();
-            for layer in self.project.layers.iter().skip(self.project.active_layer) {
-                if layer.visible
-                    && let Some((_, cel)) = layer.resolved_cel(self.project.active_frame)
+            for (offset, layer) in self
+                .project
+                .layers
+                .iter()
+                .skip(self.project.active_layer)
+                .enumerate()
+            {
+                if !layer.visible {
+                    continue;
+                }
+                if offset == 0
+                    && let Some(xform) = &self.floating_transform
                 {
+                    if let Some((_, cel)) = layer.resolved_cel(self.project.active_frame) {
+                        self.xform_scratch.copy_region_from(cel, cel.full_rect());
+                    } else {
+                        self.xform_scratch
+                            .clear_region(self.xform_scratch.full_rect());
+                    }
+                    self.xform_last_bounds = xform.render_into(&mut self.xform_scratch, 1.0);
+                    composite.composite_over_with_mode(
+                        &self.xform_scratch,
+                        layer.opacity,
+                        None,
+                        layer.blend_mode,
+                    );
+                } else if let Some((_, cel)) = layer.resolved_cel(self.project.active_frame) {
                     composite.composite_over_with_mode(cel, layer.opacity, None, layer.blend_mode);
                 }
             }
@@ -776,7 +1057,52 @@ impl LelesketchApp {
             self.composite_cache = Some(composite);
             self.full_rebuild_needed = false;
             self.pending_dirty = None;
+            self.xform_dirty = false;
             return;
+        }
+
+        if self.xform_dirty {
+            self.xform_dirty = false;
+            if let (Some(xform), Some(underlay), Some(composite), Some(tex)) = (
+                &self.floating_transform,
+                &self.underlay_cache,
+                &mut self.composite_cache,
+                &mut self.canvas_texture,
+            ) {
+                let new_bounds = xform.world_bounds(w, h);
+                let dirty = match (self.xform_last_bounds.take(), new_bounds) {
+                    (Some(a), Some(b)) => Some(a.union(b)),
+                    (a, b) => a.or(b),
+                };
+                self.xform_last_bounds = new_bounds;
+                if let Some(dirty) = dirty {
+                    if let Some((_, clean_cel)) = self
+                        .project
+                        .layers
+                        .get(self.project.active_layer)
+                        .and_then(|l| l.resolved_cel(self.project.active_frame))
+                    {
+                        self.xform_scratch.copy_region_from(clean_cel, dirty);
+                    } else {
+                        self.xform_scratch.clear_region(dirty);
+                    }
+                    xform.render_into(&mut self.xform_scratch, 1.0);
+                    self.project.recomposite_region_with_active_override(
+                        underlay,
+                        composite,
+                        dirty,
+                        &self.xform_scratch,
+                    );
+                    composite.write_region_rgba(dirty, &mut self.patch_rgba);
+                    let patch = egui::ColorImage::from_rgba_unmultiplied(
+                        [dirty.width as usize, dirty.height as usize],
+                        &self.patch_rgba,
+                    );
+                    tex.set_partial([dirty.x as usize, dirty.y as usize], patch, tex_opts);
+                }
+            } else {
+                self.invalidate_full_canvas();
+            }
         }
 
         if let Some(dirty) = self.pending_dirty.take() {
@@ -882,7 +1208,7 @@ impl LelesketchApp {
                                     && let Some(xform) = &mut self.floating_transform
                                 {
                                     xform.flip_x = !xform.flip_x;
-                                    self.invalidate_full_canvas();
+                                    self.xform_dirty = true;
                                 }
                                 if ui
                                     .add(
@@ -893,7 +1219,7 @@ impl LelesketchApp {
                                     && let Some(xform) = &mut self.floating_transform
                                 {
                                     xform.flip_y = !xform.flip_y;
-                                    self.invalidate_full_canvas();
+                                    self.xform_dirty = true;
                                 }
                                 if ui
                                     .add(
@@ -1380,6 +1706,10 @@ impl LelesketchApp {
                     .max(0.1);
                 self.last_base_scale = base_scale;
                 self.last_viewport_center = viewport_rect.center();
+                self.canvas_viewport_rect = Some(viewport_rect);
+                if response.clicked() || response.drag_started() || response.secondary_clicked() {
+                    self.last_region = WorkRegion::Canvas;
+                }
 
                 let (ctrl_held, space_held, scroll_y) = ui.input(|i| {
                     (
@@ -1401,6 +1731,9 @@ impl LelesketchApp {
                     && (response.dragged_by(egui::PointerButton::Middle)
                         || (space_held && response.dragged_by(egui::PointerButton::Primary)));
                 if scrub_zooming {
+                    if space_held {
+                        self.space_pan_used = true;
+                    }
                     let anchor = *self.scrub_zoom_anchor.get_or_insert_with(|| {
                         response
                             .interact_pointer_pos()
@@ -1416,6 +1749,9 @@ impl LelesketchApp {
                     if response.dragged_by(egui::PointerButton::Middle)
                         || (space_held && response.dragged_by(egui::PointerButton::Primary))
                     {
+                        if space_held {
+                            self.space_pan_used = true;
+                        }
                         self.pan += response.drag_delta();
                     }
                 }
@@ -1743,6 +2079,7 @@ impl LelesketchApp {
                             }
                         }
                         self.transform_drag = Some((mode, cur_cp));
+                        self.xform_dirty = true;
                     }
                     if released || !primary_down {
                         self.transform_drag = None;
@@ -2070,7 +2407,7 @@ impl eframe::App for LelesketchApp {
         self.render_canvas_viewport(ui);
         self.render_settings_window(&ctx);
 
-        if self.pending_dirty.is_some() || self.floating_transform.is_some() {
+        if self.pending_dirty.is_some() || self.xform_dirty {
             self.sync_texture(&ctx);
         }
     }
