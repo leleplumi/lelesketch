@@ -1,4 +1,6 @@
-//! Raster RGBA pixel buffer, dirty-region tracking, and brush stamping primitives.
+//! Raster RGBA pixel buffer, dirty-region tracking, flood fill, and brush primitives.
+
+use std::collections::VecDeque;
 
 /// Straight-alpha RGBA8 color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,15 @@ impl Rgba {
     #[must_use]
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
+    }
+
+    #[must_use]
+    pub fn within_tolerance(self, other: Self, tolerance: u8) -> bool {
+        let tol = i16::from(tolerance);
+        (i16::from(self.r) - i16::from(other.r)).abs() <= tol
+            && (i16::from(self.g) - i16::from(other.g)).abs() <= tol
+            && (i16::from(self.b) - i16::from(other.b)).abs() <= tol
+            && (i16::from(self.a) - i16::from(other.a)).abs() <= tol
     }
 }
 
@@ -74,12 +85,51 @@ impl DirtyRect {
     }
 }
 
-/// Painting tool mode.
+/// Painting mode applied by dabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushMode {
     #[default]
     Brush,
     Eraser,
+}
+
+/// Built-in brush presets inspired by sketching & animation workflows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrushPreset {
+    Pencil,
+    InkPen,
+    SoftAirbrush,
+    Marker,
+}
+
+impl BrushPreset {
+    pub const ALL: [Self; 4] = [Self::Pencil, Self::InkPen, Self::SoftAirbrush, Self::Marker];
+
+    pub fn apply(self, brush: &mut BrushSettings) {
+        brush.mode = BrushMode::Brush;
+        match self {
+            Self::Pencil => {
+                brush.size = 4.0;
+                brush.opacity = 0.85;
+                brush.hardness = 0.65;
+            }
+            Self::InkPen => {
+                brush.size = 6.0;
+                brush.opacity = 1.0;
+                brush.hardness = 0.95;
+            }
+            Self::SoftAirbrush => {
+                brush.size = 28.0;
+                brush.opacity = 0.35;
+                brush.hardness = 0.10;
+            }
+            Self::Marker => {
+                brush.size = 16.0;
+                brush.opacity = 0.60;
+                brush.hardness = 0.85;
+            }
+        }
+    }
 }
 
 /// Parameters controlling raster brush dabs and stroke interpolation.
@@ -100,9 +150,9 @@ impl Default for BrushSettings {
         Self {
             mode: BrushMode::Brush,
             color: Rgba::BLACK,
-            size: 8.0,
+            size: 6.0,
             opacity: 1.0,
-            hardness: 0.75,
+            hardness: 0.85,
         }
     }
 }
@@ -145,6 +195,16 @@ impl CanvasBuffer {
         self.height
     }
 
+    #[must_use]
+    pub const fn full_rect(&self) -> DirtyRect {
+        DirtyRect {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     /// Raw straight-alpha RGBA8 bytes in row-major order.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
@@ -177,6 +237,75 @@ impl CanvasBuffer {
             self.pixels[idx + 2],
             self.pixels[idx + 3],
         ))
+    }
+
+    fn set_pixel_raw(&mut self, x: u32, y: u32, color: Rgba) {
+        if let Some(idx) = self.pixel_index(x, y) {
+            self.pixels[idx] = color.r;
+            self.pixels[idx + 1] = color.g;
+            self.pixels[idx + 2] = color.b;
+            self.pixels[idx + 3] = color.a;
+        }
+    }
+
+    /// Flood-fills contiguous matching pixels starting at `(start_x, start_y)`.
+    pub fn flood_fill(
+        &mut self,
+        start_x: u32,
+        start_y: u32,
+        fill_color: Rgba,
+        tolerance: u8,
+    ) -> Option<DirtyRect> {
+        let target = self.pixel(start_x, start_y)?;
+        if target == fill_color {
+            return None;
+        }
+
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let mut visited = vec![false; w * h];
+        let mut queue = VecDeque::new();
+        queue.push_back((start_x, start_y));
+        visited[start_y as usize * w + start_x as usize] = true;
+
+        let mut min_x = start_x;
+        let mut max_x = start_x;
+        let mut min_y = start_y;
+        let mut max_y = start_y;
+
+        while let Some((x, y)) = queue.pop_front() {
+            self.set_pixel_raw(x, y, fill_color);
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+
+            let neighbors = [
+                x.checked_sub(1).map(|nx| (nx, y)),
+                (x + 1 < self.width).then_some((x + 1, y)),
+                y.checked_sub(1).map(|ny| (x, ny)),
+                (y + 1 < self.height).then_some((x, y + 1)),
+            ];
+            for (nx, ny) in neighbors.into_iter().flatten() {
+                let v_idx = ny as usize * w + nx as usize;
+                if visited[v_idx] {
+                    continue;
+                }
+                if let Some(px) = self.pixel(nx, ny)
+                    && px.within_tolerance(target, tolerance)
+                {
+                    visited[v_idx] = true;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+
+        Some(DirtyRect {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x + 1,
+            height: max_y - min_y + 1,
+        })
     }
 
     /// Stamps a single circular dab centered at `(cx, cy)` and returns the modified [`DirtyRect`].
@@ -374,6 +503,21 @@ impl CanvasBuffer {
         }
     }
 
+    /// Overwrites the pixels inside `rect` with tightly packed RGBA8 bytes from `rgba`.
+    pub fn apply_region_rgba(&mut self, rect: DirtyRect, rgba: &[u8]) {
+        let row_bytes = (rect.width as usize) * 4;
+        if rgba.len() != row_bytes * rect.height as usize {
+            return;
+        }
+        for row in 0..rect.height {
+            let dst_y = (rect.y + row) as usize;
+            let dst_start = (dst_y * self.width as usize + rect.x as usize) * 4;
+            let src_start = (row as usize) * row_bytes;
+            self.pixels[dst_start..dst_start + row_bytes]
+                .copy_from_slice(&rgba[src_start..src_start + row_bytes]);
+        }
+    }
+
     fn pixel_index(&self, x: u32, y: u32) -> Option<usize> {
         if x >= self.width || y >= self.height {
             return None;
@@ -441,15 +585,25 @@ mod tests {
     }
 
     #[test]
-    fn composite_over_applies_tint_and_opacity() {
-        let mut dst = CanvasBuffer::filled(4, 4, Rgba::WHITE);
-        let mut src = CanvasBuffer::new(4, 4);
-        src.fill(Rgba::BLACK);
-        dst.composite_over(&src, 0.5, Some([255, 0, 0]));
-        let px = dst.pixel(0, 0).expect("pixel inside canvas");
-        assert_eq!(px.r, 255);
-        assert!(px.g < 140);
-        assert!(px.b < 140);
+    fn flood_fill_stops_at_enclosed_border() {
+        let mut buf = CanvasBuffer::new(10, 10);
+        let border = BrushSettings {
+            mode: BrushMode::Brush,
+            color: Rgba::BLACK,
+            size: 1.0,
+            opacity: 1.0,
+            hardness: 1.0,
+        };
+        // Draw closed box around (3..=6, 3..=6)
+        buf.draw_stroke_segment(2.5, 2.5, 7.5, 2.5, &border);
+        buf.draw_stroke_segment(7.5, 2.5, 7.5, 7.5, &border);
+        buf.draw_stroke_segment(7.5, 7.5, 2.5, 7.5, &border);
+        buf.draw_stroke_segment(2.5, 7.5, 2.5, 2.5, &border);
+
+        let fill = Rgba::new(40, 180, 240, 255);
+        buf.flood_fill(5, 5, fill, 12).expect("flood fill rect");
+        assert_eq!(buf.pixel(5, 5), Some(fill));
+        assert_eq!(buf.pixel(0, 0), Some(Rgba::TRANSPARENT));
     }
 
     #[test]

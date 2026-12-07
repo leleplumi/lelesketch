@@ -13,6 +13,8 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Basic interactive raster canvas prototype with freehand brush/eraser, multi-frame timeline, onion skinning toggle, playback preview, and runtime `EN`/`PT-BR` language switcher.
 - ADR 0002 documenting core feature roadmap, architectural inspirations (`storytold/photocraft`, `kde/krita`), and incremental brush rendering pipeline.
 - `DirtyRect`-scoped compositing, `Frame::duration_frames` hold timing field, and live brush-size cursor ring.
+- Krita/PhotoCraft-inspired dark studio UI (`theme.rs`, vector `icons.rs`, interactive HSV `color_wheel.rs`), slim left tool dock with FG/BG swatches, top tool-options strip, right Color Selector / Layers / Brush Presets dockers, timeline hold controls (`1x..24x`), and thin status bar.
+- Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed
 - Optimized brush painting latency via cached underlay buffers, `TextureHandle::set_partial` subregion GPU uploads, immediate primary-press stroke start, sub-frame `PointerMoved` sampling, and optimized dev-profile compilation for pixel loops.
