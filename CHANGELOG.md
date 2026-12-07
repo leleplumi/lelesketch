@@ -15,6 +15,10 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - `DirtyRect`-scoped compositing, `Frame::duration_frames` hold timing field, and live brush-size cursor ring.
 - Krita/PhotoCraft-inspired dark studio UI (`theme.rs`, vector `icons.rs`, interactive HSV `color_wheel.rs`), slim left tool dock with FG/BG swatches, top tool-options strip, right Color Selector / Layers / Brush Presets dockers, timeline hold controls (`1x..24x`), and thin status bar.
 - Rotating equilateral SV triangle inside the HSV hue ring, Krita-style flat horizontal progress scrub bars, full-width Layers stack rows with mini thumbnails, visual Brush Preset stroke preview tiles, dope-sheet Timeline ruler/exposure grid, and quadratic midpoint stroke smoothing.
+- ADR 0003 documenting global `LayerTrack` timeline model, layer editing tools, and Phases 1–3 roadmap.
+- Timeline `LayerTrack` architecture with sparse per-frame cels and held-cel resolution, multi-track dope-sheet timeline UI, and `+ Keyframe` insertion.
+- Layer editing controls: `BlendMode` (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`), `Alpha Lock`, `Lock`, double-click rename, `Merge Down`, and `Flip H/V`.
+- Interactive tools: `Move / Transform (V)` with corner scale, rotation handle, and H/V flip; `Rect Select (M)` and `Lasso Select (Q)` with `Ctrl+C`/`Ctrl+X`/`Ctrl+V`/`Delete`/`Esc` and selection-clipped painting/flood-fill.
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed

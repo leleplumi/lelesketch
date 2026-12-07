@@ -1,0 +1,901 @@
+//! Right dockers (Color Selector, Layer Tracks, Brush Presets) and multi-track Dope-Sheet Timeline.
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use lelesketch_core::{BlendMode, BrushPreset, Rgba, TextKey};
+
+use crate::icons::{IconKind, icon_button, paint_icon};
+use crate::theme::{
+    ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE,
+    TEXT_MUTED, TEXT_PRIMARY, docker_header, int_scrub_bar, scrub_bar,
+};
+use crate::{ActiveTool, LelesketchApp};
+
+impl LelesketchApp {
+    pub(crate) fn render_right_dock(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("right_dock")
+            .default_size(274.0)
+            .min_size(240.0)
+            .max_size(350.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .inner_margin(egui::Margin::same(0))
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ui, |ui| {
+                self.render_color_docker(ui);
+                self.render_layers_docker(ui);
+                self.render_presets_docker(ui);
+            });
+    }
+
+    fn render_color_docker(&mut self, ui: &mut egui::Ui) {
+        docker_header(ui, self.t(TextKey::ColorSelector));
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let mut color = self.fg_color;
+                    if self.color_wheel.ui(ui, &mut color, 160.0) {
+                        self.fg_color = color;
+                        if matches!(self.tool, ActiveTool::Brush | ActiveTool::Ruler) {
+                            self.brush.color = color;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let swatches = [
+                        Rgba::new(24, 24, 28, 255),
+                        Rgba::new(255, 255, 255, 255),
+                        Rgba::new(225, 68, 76, 255),
+                        Rgba::new(242, 140, 56, 255),
+                        Rgba::new(242, 198, 60, 255),
+                        Rgba::new(72, 186, 114, 255),
+                        Rgba::new(61, 174, 233, 255),
+                        Rgba::new(152, 96, 224, 255),
+                    ];
+                    let sw_w = ((ui.available_width() - 7.0 * 4.0) / 8.0).max(16.0);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for swatch in swatches {
+                        let c =
+                            Color32::from_rgba_unmultiplied(swatch.r, swatch.g, swatch.b, swatch.a);
+                        let (r, resp) =
+                            ui.allocate_exact_size(Vec2::new(sw_w, 16.0), Sense::click());
+                        ui.painter().rect(
+                            r,
+                            1.0,
+                            c,
+                            Stroke::new(1.0, BORDER_SUBTLE),
+                            egui::StrokeKind::Inside,
+                        );
+                        if resp.clicked() {
+                            self.set_fg_color(swatch);
+                            if self.tool == ActiveTool::Eraser {
+                                self.select_tool(ActiveTool::Brush);
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
+    fn render_layers_docker(&mut self, ui: &mut egui::Ui) {
+        docker_header(ui, self.t(TextKey::Layers));
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                // Blend mode + Alpha Lock / Lock row
+                let (mut cur_blend, mut cur_alpha_lock, mut cur_locked, mut cur_op_pct) = self
+                    .project
+                    .active_layer_ref()
+                    .map_or((BlendMode::Normal, false, false, 100.0), |l| {
+                        (l.blend_mode, l.alpha_lock, l.locked, l.opacity * 100.0)
+                    });
+
+                ui.horizontal(|ui| {
+                    let blend_label = self.language.blend_mode(cur_blend);
+                    egui::ComboBox::from_id_salt("layer_blend_combo")
+                        .width(108.0)
+                        .selected_text(blend_label)
+                        .show_ui(ui, |ui| {
+                            for mode in BlendMode::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut cur_blend,
+                                        mode,
+                                        self.language.blend_mode(mode),
+                                    )
+                                    .changed()
+                                    && let Some(layer) = self.project.active_layer_mut()
+                                {
+                                    layer.blend_mode = cur_blend;
+                                    self.invalidate_full_canvas();
+                                }
+                            }
+                        });
+
+                    if icon_button(
+                        ui,
+                        IconKind::AlphaLock,
+                        22.0,
+                        cur_alpha_lock,
+                        true,
+                        self.t(TextKey::AlphaLock),
+                    )
+                    .clicked()
+                    {
+                        cur_alpha_lock = !cur_alpha_lock;
+                        if let Some(layer) = self.project.active_layer_mut() {
+                            layer.alpha_lock = cur_alpha_lock;
+                        }
+                    }
+
+                    if icon_button(
+                        ui,
+                        IconKind::Lock,
+                        22.0,
+                        cur_locked,
+                        true,
+                        self.t(TextKey::LockLayer),
+                    )
+                    .clicked()
+                    {
+                        cur_locked = !cur_locked;
+                        if let Some(layer) = self.project.active_layer_mut() {
+                            layer.locked = cur_locked;
+                        }
+                    }
+                });
+
+                ui.add_space(4.0);
+                let op_txt = format!("{:.0}%", cur_op_pct);
+                let bar_w = ui.available_width();
+                if scrub_bar(
+                    ui,
+                    Vec2::new(bar_w, 20.0),
+                    self.t(TextKey::Opacity),
+                    &op_txt,
+                    &mut cur_op_pct,
+                    0.0..=100.0,
+                ) && let Some(layer) = self.project.active_layer_mut()
+                {
+                    layer.opacity = (cur_op_pct / 100.0).clamp(0.0, 1.0);
+                    self.invalidate_full_canvas();
+                }
+
+                ui.add_space(5.0);
+                let layer_count = self.project.layers.len();
+                let active_layer = self.project.active_layer;
+                let mut new_active = None;
+                let mut toggled_vis = false;
+                let mut start_rename: Option<usize> = None;
+                let mut commit_rename = false;
+
+                let list_w = ui.available_width();
+                egui::Frame::NONE
+                    .fill(BG_PANEL_DARK)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("layers_scroll")
+                            .min_scrolled_height(126.0)
+                            .max_height(154.0)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                for idx in (0..layer_count).rev() {
+                                    if self.renaming_layer == Some(idx) {
+                                        let resp = ui.add_sized(
+                                            [list_w - 4.0, 26.0],
+                                            egui::TextEdit::singleline(&mut self.rename_buffer),
+                                        );
+                                        if resp.lost_focus()
+                                            || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        {
+                                            commit_rename = true;
+                                        }
+                                        continue;
+                                    }
+
+                                    let layer = &mut self.project.layers[idx];
+                                    let is_selected = idx == active_layer;
+                                    let (row_rect, row_resp) = ui.allocate_exact_size(
+                                        Vec2::new(list_w - 2.0, 28.0),
+                                        Sense::click(),
+                                    );
+                                    let bg = if is_selected {
+                                        ACCENT_ROW
+                                    } else if row_resp.hovered() {
+                                        BG_WIDGET_HOVER
+                                    } else {
+                                        BG_PANEL_DARK
+                                    };
+                                    let painter = ui.painter();
+                                    painter.rect_filled(row_rect, 0.0, bg);
+                                    if is_selected {
+                                        let accent_strip = Rect::from_min_size(
+                                            row_rect.min,
+                                            Vec2::new(3.0, row_rect.height()),
+                                        );
+                                        painter.rect_filled(accent_strip, 0.0, ACCENT_BLUE);
+                                    }
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(row_rect.left(), row_rect.bottom()),
+                                            Pos2::new(row_rect.right(), row_rect.bottom()),
+                                        ],
+                                        Stroke::new(1.0, BORDER_SUBTLE),
+                                    );
+
+                                    let eye_zone = Rect::from_min_size(
+                                        row_rect.min + Vec2::new(6.0, 4.0),
+                                        Vec2::splat(20.0),
+                                    );
+                                    let eye_icon = if layer.visible {
+                                        IconKind::EyeOpen
+                                    } else {
+                                        IconKind::EyeClosed
+                                    };
+                                    paint_icon(
+                                        painter,
+                                        eye_zone.shrink(2.0),
+                                        eye_icon,
+                                        TEXT_PRIMARY,
+                                    );
+
+                                    let thumb = Rect::from_min_size(
+                                        Pos2::new(eye_zone.right() + 6.0, row_rect.top() + 5.0),
+                                        Vec2::splat(18.0),
+                                    );
+                                    painter.rect_filled(thumb, 1.0, Color32::WHITE);
+                                    painter.rect_stroke(
+                                        thumb,
+                                        1.0,
+                                        Stroke::new(1.0, BORDER_SUBTLE),
+                                        egui::StrokeKind::Outside,
+                                    );
+
+                                    let flags = match (layer.alpha_lock, layer.locked) {
+                                        (true, true) => " [A·L]",
+                                        (true, false) => " [A]",
+                                        (false, true) => " [L]",
+                                        (false, false) => "",
+                                    };
+                                    painter.text(
+                                        Pos2::new(thumb.right() + 7.0, row_rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        format!("{}{flags}", layer.name),
+                                        egui::FontId::proportional(11.5),
+                                        TEXT_PRIMARY,
+                                    );
+                                    painter.text(
+                                        Pos2::new(row_rect.right() - 7.0, row_rect.center().y),
+                                        egui::Align2::RIGHT_CENTER,
+                                        format!("{}%", (layer.opacity * 100.0).round() as u32),
+                                        egui::FontId::monospace(10.5),
+                                        TEXT_MUTED,
+                                    );
+
+                                    if row_resp.double_clicked() {
+                                        start_rename = Some(idx);
+                                    } else if row_resp.clicked() {
+                                        if row_resp
+                                            .interact_pointer_pos()
+                                            .is_some_and(|p| eye_zone.expand(3.0).contains(p))
+                                        {
+                                            layer.visible = !layer.visible;
+                                            toggled_vis = true;
+                                        } else {
+                                            new_active = Some(idx);
+                                        }
+                                    }
+                                }
+                            });
+                    });
+
+                if commit_rename && let Some(idx) = self.renaming_layer.take() {
+                    let trimmed = self.rename_buffer.trim();
+                    if !trimmed.is_empty()
+                        && let Some(layer) = self.project.layers.get_mut(idx)
+                    {
+                        layer.name = trimmed.to_owned();
+                    }
+                }
+                if let Some(idx) = start_rename
+                    && let Some(layer) = self.project.layers.get(idx)
+                {
+                    self.rename_buffer = layer.name.clone();
+                    self.renaming_layer = Some(idx);
+                }
+
+                if let Some(idx) = new_active {
+                    self.commit_floating_transform();
+                    self.project.active_layer = idx;
+                    self.invalidate_full_canvas();
+                } else if toggled_vis {
+                    self.invalidate_full_canvas();
+                }
+
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    let layer_prefix = self.t(TextKey::LayerDefaultName);
+                    if icon_button(
+                        ui,
+                        IconKind::Plus,
+                        23.0,
+                        false,
+                        true,
+                        self.t(TextKey::AddLayer),
+                    )
+                    .clicked()
+                    {
+                        self.commit_floating_transform();
+                        self.project.add_layer(layer_prefix);
+                        self.invalidate_full_canvas();
+                    }
+                    if icon_button(
+                        ui,
+                        IconKind::Duplicate,
+                        23.0,
+                        false,
+                        true,
+                        self.t(TextKey::DuplicateLayer),
+                    )
+                    .clicked()
+                    {
+                        self.commit_floating_transform();
+                        self.project.duplicate_active_layer();
+                        self.invalidate_full_canvas();
+                    }
+                    if icon_button(
+                        ui,
+                        IconKind::MergeDown,
+                        23.0,
+                        false,
+                        self.project.active_layer > 0,
+                        self.t(TextKey::MergeDown),
+                    )
+                    .clicked()
+                    {
+                        self.commit_floating_transform();
+                        if self.project.merge_active_layer_down() {
+                            self.history.clear();
+                            self.invalidate_full_canvas();
+                        }
+                    }
+                    if icon_button(
+                        ui,
+                        IconKind::ArrowUp,
+                        23.0,
+                        false,
+                        self.project.active_layer + 1 < layer_count,
+                        self.t(TextKey::MoveLayerUp),
+                    )
+                    .clicked()
+                        && self.project.move_active_layer_up()
+                    {
+                        self.invalidate_full_canvas();
+                    }
+                    if icon_button(
+                        ui,
+                        IconKind::ArrowDown,
+                        23.0,
+                        false,
+                        self.project.active_layer > 0,
+                        self.t(TextKey::MoveLayerDown),
+                    )
+                    .clicked()
+                        && self.project.move_active_layer_down()
+                    {
+                        self.invalidate_full_canvas();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icon_button(
+                            ui,
+                            IconKind::Trash,
+                            23.0,
+                            false,
+                            layer_count > 1,
+                            self.t(TextKey::DeleteLayer),
+                        )
+                        .clicked()
+                        {
+                            self.commit_floating_transform();
+                            self.project.delete_active_layer();
+                            self.invalidate_full_canvas();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn render_presets_docker(&mut self, ui: &mut egui::Ui) {
+        docker_header(ui, self.t(TextKey::BrushPresets));
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                let presets = [
+                    (BrushPreset::Pencil, TextKey::PresetPencil),
+                    (BrushPreset::InkPen, TextKey::PresetInk),
+                    (BrushPreset::SoftAirbrush, TextKey::PresetSoft),
+                    (BrushPreset::Marker, TextKey::PresetMarker),
+                ];
+                let card_w = ((ui.available_width() - 6.0) * 0.5).max(80.0);
+                egui::Grid::new("brush_presets_grid")
+                    .num_columns(2)
+                    .spacing([6.0, 6.0])
+                    .show(ui, |ui| {
+                        for (idx, (preset, label_key)) in presets.iter().enumerate() {
+                            let selected = self.active_preset == Some(*preset)
+                                && self.tool == ActiveTool::Brush;
+                            if paint_preset_tile(ui, *preset, self.t(*label_key), card_w, selected)
+                                .clicked()
+                            {
+                                preset.apply(&mut self.brush);
+                                self.brush.color = self.fg_color;
+                                self.active_preset = Some(*preset);
+                                self.select_tool(ActiveTool::Brush);
+                            }
+                            if idx % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            });
+    }
+
+    pub(crate) fn render_timeline_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("timeline_dock")
+            .default_size(134.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .inner_margin(egui::Margin::same(0))
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ui, |ui| {
+                // Header / transport bar
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(self.t(TextKey::Timeline))
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.separator();
+
+                            if icon_button(
+                                ui,
+                                IconKind::PrevFrame,
+                                22.0,
+                                false,
+                                true,
+                                self.t(TextKey::PrevFrame),
+                            )
+                            .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.step_prev_frame();
+                                self.invalidate_full_canvas();
+                            }
+
+                            let play_icon = if self.is_playing {
+                                IconKind::Pause
+                            } else {
+                                IconKind::Play
+                            };
+                            let play_tip = if self.is_playing {
+                                self.t(TextKey::Pause)
+                            } else {
+                                self.t(TextKey::Play)
+                            };
+                            if icon_button(ui, play_icon, 22.0, self.is_playing, true, play_tip)
+                                .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = !self.is_playing;
+                                self.is_drawing = false;
+                                self.stroke_p0 = None;
+                                self.stroke_p1 = None;
+                                self.playback_accumulator = 0.0;
+                                self.invalidate_full_canvas();
+                            }
+
+                            if icon_button(
+                                ui,
+                                IconKind::NextFrame,
+                                22.0,
+                                false,
+                                true,
+                                self.t(TextKey::NextFrame),
+                            )
+                            .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.step_next_frame();
+                                self.invalidate_full_canvas();
+                            }
+
+                            ui.separator();
+                            let fps_txt = format!("{:.0}", self.project.fps);
+                            scrub_bar(
+                                ui,
+                                Vec2::new(88.0, 22.0),
+                                self.t(TextKey::Fps),
+                                &fps_txt,
+                                &mut self.project.fps,
+                                1.0..=60.0,
+                            );
+
+                            let hold_label = self.t(TextKey::Hold);
+                            let active_frame = self.project.active_frame;
+                            if let Some(hold) = self.project.frame_holds.get_mut(active_frame) {
+                                let hold_txt = format!("{hold}x");
+                                int_scrub_bar(
+                                    ui,
+                                    Vec2::new(92.0, 22.0),
+                                    hold_label,
+                                    &hold_txt,
+                                    hold,
+                                    1..=24,
+                                );
+                            }
+
+                            ui.separator();
+                            if ui
+                                .add(
+                                    egui::Button::new(self.t(TextKey::AddFrame))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.add_frame_after_active();
+                                self.invalidate_full_canvas();
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(self.t(TextKey::NewKeyframe))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.insert_blank_keyframe();
+                                self.invalidate_full_canvas();
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(self.t(TextKey::DuplicateFrame))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.duplicate_active_frame();
+                                self.invalidate_full_canvas();
+                            }
+                            let can_delete = self.project.frame_count() > 1;
+                            if ui
+                                .add_enabled(
+                                    can_delete,
+                                    egui::Button::new(self.t(TextKey::DeleteFrame))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.commit_floating_transform();
+                                self.is_playing = false;
+                                self.project.delete_active_frame();
+                                self.invalidate_full_canvas();
+                            }
+                        });
+                    });
+
+                // Multi-layer dope-sheet timeline grid
+                egui::Frame::NONE
+                    .fill(BG_PANEL_DARK)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .show(ui, |ui| {
+                        let label_col_w = 108.0;
+                        let cell_unit_w = 32.0;
+                        let ruler_h = 20.0;
+                        let row_h = 24.0;
+                        let layer_count = self.project.layers.len();
+                        let total_ticks: u32 =
+                            self.project.frame_holds.iter().map(|&h| h.max(1)).sum();
+                        let display_cols = total_ticks.max(24);
+                        let grid_w = (label_col_w + display_cols as f32 * cell_unit_w)
+                            .max(ui.available_width());
+                        let total_h = ruler_h + (layer_count as f32 * row_h).max(48.0);
+
+                        egui::ScrollArea::both()
+                            .id_salt("timeline_grid_scroll")
+                            .max_height(96.0)
+                            .show(ui, |ui| {
+                                let (grid_rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(grid_w, total_h),
+                                    Sense::click(),
+                                );
+                                let painter = ui.painter();
+
+                                // Ruler header
+                                let ruler_rect = Rect::from_min_size(
+                                    grid_rect.min,
+                                    Vec2::new(grid_rect.width(), ruler_h),
+                                );
+                                painter.rect_filled(ruler_rect, 0.0, BG_PANEL);
+                                painter.line_segment(
+                                    [
+                                        Pos2::new(ruler_rect.left(), ruler_rect.bottom()),
+                                        Pos2::new(ruler_rect.right(), ruler_rect.bottom()),
+                                    ],
+                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                );
+
+                                // Left layer label column
+                                let label_col = Rect::from_min_size(
+                                    grid_rect.min,
+                                    Vec2::new(label_col_w, grid_rect.height()),
+                                );
+                                painter.rect_filled(label_col, 0.0, BG_PANEL);
+                                painter.line_segment(
+                                    [
+                                        Pos2::new(label_col.right(), label_col.top()),
+                                        Pos2::new(label_col.right(), label_col.bottom()),
+                                    ],
+                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                );
+
+                                // Column vertical ticks & ruler numbers
+                                let tracks_left = grid_rect.left() + label_col_w;
+                                for tick in 0..display_cols {
+                                    let x = tracks_left + tick as f32 * cell_unit_w;
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(x, grid_rect.top()),
+                                            Pos2::new(x, grid_rect.bottom()),
+                                        ],
+                                        Stroke::new(1.0, Color32::from_rgb(40, 44, 52)),
+                                    );
+                                    painter.text(
+                                        Pos2::new(x + cell_unit_w * 0.5, ruler_rect.center().y),
+                                        egui::Align2::CENTER_CENTER,
+                                        format!("{}", tick + 1),
+                                        egui::FontId::monospace(10.0),
+                                        TEXT_MUTED,
+                                    );
+                                }
+
+                                // Compute frame x-offsets
+                                let mut frame_spans: Vec<(usize, f32, f32, u32)> =
+                                    Vec::with_capacity(self.project.frame_count());
+                                let mut cursor_tick: u32 = 0;
+                                for (f_idx, &hold) in self.project.frame_holds.iter().enumerate() {
+                                    let h = hold.max(1);
+                                    let x = tracks_left + cursor_tick as f32 * cell_unit_w;
+                                    let w = h as f32 * cell_unit_w;
+                                    frame_spans.push((f_idx, x, w, cursor_tick + 1));
+                                    cursor_tick += h;
+                                }
+
+                                // Active playhead highlight in ruler
+                                if let Some(&(_, px, _, tick_num)) =
+                                    frame_spans.get(self.project.active_frame)
+                                {
+                                    let head_rect = Rect::from_min_size(
+                                        Pos2::new(px + 1.0, grid_rect.top() + 1.0),
+                                        Vec2::new(cell_unit_w - 2.0, ruler_h - 2.0),
+                                    );
+                                    painter.rect_filled(head_rect, 1.0, ACCENT_BLUE);
+                                    painter.text(
+                                        head_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        format!("{tick_num}"),
+                                        egui::FontId::monospace(10.0),
+                                        Color32::from_rgb(16, 20, 24),
+                                    );
+                                }
+
+                                // Render each LayerTrack row (top layer at top)
+                                let mut clicked_target: Option<(usize, usize)> = None;
+                                for (row_pos, layer_idx) in (0..layer_count).rev().enumerate() {
+                                    let layer = &self.project.layers[layer_idx];
+                                    let row_top = ruler_rect.bottom() + row_pos as f32 * row_h;
+                                    let row_rect = Rect::from_min_size(
+                                        Pos2::new(grid_rect.left(), row_top),
+                                        Vec2::new(grid_rect.width(), row_h),
+                                    );
+                                    let is_active_layer = layer_idx == self.project.active_layer;
+
+                                    if is_active_layer {
+                                        painter.rect_filled(
+                                            Rect::from_min_size(
+                                                Pos2::new(grid_rect.left(), row_top),
+                                                Vec2::new(label_col_w - 1.0, row_h),
+                                            ),
+                                            0.0,
+                                            ACCENT_ROW,
+                                        );
+                                    }
+                                    painter.text(
+                                        Pos2::new(grid_rect.left() + 8.0, row_rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        &layer.name,
+                                        egui::FontId::proportional(11.0),
+                                        if is_active_layer {
+                                            Color32::WHITE
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                    );
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(row_rect.left(), row_rect.bottom()),
+                                            Pos2::new(row_rect.right(), row_rect.bottom()),
+                                        ],
+                                        Stroke::new(1.0, Color32::from_rgb(40, 44, 52)),
+                                    );
+
+                                    for &(f_idx, fx, fw, _) in &frame_spans {
+                                        let cell_rect = Rect::from_min_size(
+                                            Pos2::new(fx + 1.0, row_top + 2.0),
+                                            Vec2::new((fw - 2.0).max(16.0), row_h - 4.0),
+                                        );
+                                        let is_cur =
+                                            is_active_layer && f_idx == self.project.active_frame;
+                                        let is_key = layer.has_keyframe(f_idx);
+                                        let resolved = layer.resolved_cel(f_idx);
+                                        let has_ink =
+                                            resolved.is_some_and(|(_, buf)| buf.has_ink());
+
+                                        let cell_fill = if is_cur {
+                                            ACCENT_ROW
+                                        } else if f_idx == self.project.active_frame {
+                                            Color32::from_rgb(38, 46, 56)
+                                        } else if has_ink {
+                                            BG_WIDGET
+                                        } else {
+                                            Color32::from_rgb(32, 35, 41)
+                                        };
+                                        let cell_border = if is_cur {
+                                            Stroke::new(1.2, ACCENT_BLUE)
+                                        } else {
+                                            Stroke::new(1.0, BORDER_SUBTLE)
+                                        };
+                                        painter.rect(
+                                            cell_rect,
+                                            1.0,
+                                            cell_fill,
+                                            cell_border,
+                                            egui::StrokeKind::Inside,
+                                        );
+
+                                        if is_key {
+                                            let dot_c = Pos2::new(
+                                                cell_rect.left() + cell_unit_w * 0.5 - 1.0,
+                                                cell_rect.center().y,
+                                            );
+                                            if has_ink {
+                                                painter.circle_filled(
+                                                    dot_c,
+                                                    3.8,
+                                                    if is_cur { ACCENT_BLUE } else { TEXT_PRIMARY },
+                                                );
+                                            } else {
+                                                painter.circle_stroke(
+                                                    dot_c,
+                                                    3.4,
+                                                    Stroke::new(1.2, TEXT_MUTED),
+                                                );
+                                            }
+                                        } else if resolved.is_some() {
+                                            // Held cel indicator line
+                                            painter.line_segment(
+                                                [
+                                                    Pos2::new(
+                                                        cell_rect.left() + 4.0,
+                                                        cell_rect.center().y,
+                                                    ),
+                                                    Pos2::new(
+                                                        cell_rect.right() - 4.0,
+                                                        cell_rect.center().y,
+                                                    ),
+                                                ],
+                                                Stroke::new(1.5, Color32::from_rgb(110, 122, 140)),
+                                            );
+                                        }
+
+                                        if resp.clicked()
+                                            && let Some(pos) = resp.interact_pointer_pos()
+                                            && cell_rect.contains(pos)
+                                        {
+                                            clicked_target = Some((layer_idx, f_idx));
+                                        }
+                                    }
+                                }
+
+                                if let Some((l_idx, f_idx)) = clicked_target {
+                                    self.commit_floating_transform();
+                                    self.is_playing = false;
+                                    self.project.active_layer = l_idx;
+                                    self.project.active_frame = f_idx;
+                                    self.invalidate_full_canvas();
+                                }
+                            });
+                    });
+            });
+    }
+}
+
+fn paint_preset_tile(
+    ui: &mut egui::Ui,
+    preset: BrushPreset,
+    label: &str,
+    width: f32,
+    selected: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    let bg = if selected {
+        ACCENT_ROW
+    } else if response.hovered() {
+        BG_WIDGET_HOVER
+    } else {
+        BG_WIDGET
+    };
+    let border = if selected { ACCENT_BLUE } else { BORDER_SUBTLE };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        2.0,
+        bg,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let preview_rect = Rect::from_min_size(
+        rect.min + Vec2::new(4.0, 4.0),
+        Vec2::new(rect.width() - 8.0, 20.0),
+    );
+    painter.rect_filled(preview_rect, 1.0, Color32::from_rgb(232, 234, 238));
+    let (stroke_w, alpha) = match preset {
+        BrushPreset::Pencil => (1.5, 200),
+        BrushPreset::InkPen => (2.6, 255),
+        BrushPreset::SoftAirbrush => (7.0, 85),
+        BrushPreset::Marker => (5.2, 165),
+    };
+    let pts: Vec<Pos2> = (0..=14)
+        .map(|i| {
+            let t = i as f32 / 14.0;
+            let x = preview_rect.left() + 8.0 + t * (preview_rect.width() - 16.0);
+            let y = preview_rect.center().y - (t * std::f32::consts::TAU).sin() * 4.5;
+            Pos2::new(x, y)
+        })
+        .collect();
+    painter.add(egui::Shape::line(
+        pts,
+        Stroke::new(stroke_w, Color32::from_rgba_unmultiplied(28, 30, 36, alpha)),
+    ));
+
+    painter.text(
+        Pos2::new(rect.center().x, rect.bottom() - 9.5),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(10.5),
+        if selected {
+            Color32::WHITE
+        } else {
+            TEXT_PRIMARY
+        },
+    );
+
+    response
+}

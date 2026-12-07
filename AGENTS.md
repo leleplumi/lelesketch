@@ -61,5 +61,5 @@ All repository documentation, code comments, and commit history are written in *
 - [x] **Project & crate name:** `lelesketch` (`lelesketch-core` + `lelesketch` binary) — see [ADR 0001](docs/decisions/0001-stack-and-canvas-model.md)
 - [x] **Repo documentation language:** English (app UI supports runtime switching between `en` and `pt-BR`)
 - [x] **Primary Rust UI / rendering stack:** `eframe` (`egui` + `wgpu`)
-- [x] **Canvas model:** Raster / bitmap per frame & layer
-- [ ] **Project file format & tablet/pressure input integration:** `TBD` (next ADRs)
+- [x] **Canvas model:** Raster / bitmap per timeline layer track & cel — see [ADR 0003](docs/decisions/0003-timeline-layers-and-tools.md)
+- [ ] **Project `.lele` file format & Windows Ink stylus pressure:** `TBD` (Phases 2–3)

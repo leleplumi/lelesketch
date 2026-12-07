@@ -10,6 +10,9 @@ use crate::theme::{
 /// Available vector icon glyphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
+    Move,
+    RectSelect,
+    Lasso,
     Brush,
     Eraser,
     Bucket,
@@ -23,6 +26,9 @@ pub enum IconKind {
     Trash,
     ArrowUp,
     ArrowDown,
+    MergeDown,
+    Lock,
+    AlphaLock,
     EyeOpen,
     EyeClosed,
     Play,
@@ -78,6 +84,120 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
     let stroke = Stroke::new(1.5, color);
 
     match icon {
+        IconKind::Move => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.36, c.y),
+                    Pos2::new(c.x + w * 0.36, c.y),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - h * 0.36),
+                    Pos2::new(c.x, c.y + h * 0.36),
+                ],
+                stroke,
+            );
+            let d = w * 0.14;
+            for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                let tip = Pos2::new(c.x + dx * w * 0.38, c.y + dy * h * 0.38);
+                if dx != 0.0 {
+                    painter.line_segment([tip, Pos2::new(tip.x - dx * d, tip.y - d)], stroke);
+                    painter.line_segment([tip, Pos2::new(tip.x - dx * d, tip.y + d)], stroke);
+                } else {
+                    painter.line_segment([tip, Pos2::new(tip.x - d, tip.y - dy * d)], stroke);
+                    painter.line_segment([tip, Pos2::new(tip.x + d, tip.y - dy * d)], stroke);
+                }
+            }
+        }
+        IconKind::RectSelect => {
+            let r = rect.shrink(w * 0.14);
+            let dash = r.width() * 0.25;
+            for p in [
+                (r.left_top(), Vec2::X),
+                (r.right_top(), -Vec2::X),
+                (r.left_bottom(), Vec2::X),
+                (r.right_bottom(), -Vec2::X),
+            ] {
+                painter.line_segment([p.0, p.0 + p.1 * dash], stroke);
+            }
+            for p in [
+                (r.left_top(), Vec2::Y),
+                (r.right_top(), Vec2::Y),
+                (r.left_bottom(), -Vec2::Y),
+                (r.right_bottom(), -Vec2::Y),
+            ] {
+                painter.line_segment([p.0, p.0 + p.1 * dash], stroke);
+            }
+        }
+        IconKind::Lasso => {
+            let oval = [
+                Pos2::new(c.x - w * 0.32, c.y - h * 0.08),
+                Pos2::new(c.x - w * 0.10, c.y - h * 0.32),
+                Pos2::new(c.x + w * 0.28, c.y - h * 0.24),
+                Pos2::new(c.x + w * 0.32, c.y + h * 0.06),
+                Pos2::new(c.x + w * 0.02, c.y + h * 0.22),
+                Pos2::new(c.x - w * 0.26, c.y + h * 0.14),
+            ];
+            painter.add(egui::Shape::closed_line(oval.to_vec(), stroke));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.06, c.y + h * 0.20),
+                    Pos2::new(c.x - w * 0.18, c.y + h * 0.40),
+                ],
+                stroke,
+            );
+        }
+        IconKind::MergeDown => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - h * 0.32),
+                    Pos2::new(c.x, c.y + h * 0.14),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + h * 0.14),
+                    Pos2::new(c.x - w * 0.2, c.y - h * 0.04),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + h * 0.14),
+                    Pos2::new(c.x + w * 0.2, c.y - h * 0.04),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.32, c.y + h * 0.32),
+                    Pos2::new(c.x + w * 0.32, c.y + h * 0.32),
+                ],
+                stroke,
+            );
+        }
+        IconKind::Lock => {
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - w * 0.26, c.y - h * 0.04),
+                Pos2::new(c.x + w * 0.26, c.y + h * 0.34),
+            );
+            painter.rect_stroke(body, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.circle_stroke(Pos2::new(c.x, c.y - h * 0.16), w * 0.16, stroke);
+        }
+        IconKind::AlphaLock => {
+            let r = rect.shrink(w * 0.16);
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Middle);
+            let q = r.width() * 0.5;
+            painter.rect_filled(Rect::from_min_size(r.min, Vec2::splat(q)), 0.0, color);
+            painter.rect_filled(
+                Rect::from_min_size(r.min + Vec2::splat(q), Vec2::splat(q)),
+                0.0,
+                color,
+            );
+        }
         IconKind::Brush => {
             let p_tip = Pos2::new(rect.left() + w * 0.14, rect.bottom() - h * 0.14);
             let p_ferrule = Pos2::new(c.x - w * 0.06, c.y + h * 0.06);

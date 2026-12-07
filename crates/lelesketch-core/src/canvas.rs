@@ -1,6 +1,8 @@
-//! Raster RGBA pixel buffer, dirty-region tracking, flood fill, and brush primitives.
+//! Raster RGBA pixel buffer, blend modes, dirty-region tracking, flood fill, and brush primitives.
 
 use std::collections::VecDeque;
+
+use crate::selection::SelectionMask;
 
 /// Straight-alpha RGBA8 color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +30,44 @@ impl Rgba {
             && (i16::from(self.g) - i16::from(other.g)).abs() <= tol
             && (i16::from(self.b) - i16::from(other.b)).abs() <= tol
             && (i16::from(self.a) - i16::from(other.a)).abs() <= tol
+    }
+}
+
+/// Layer compositing blend modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+}
+
+impl BlendMode {
+    pub const ALL: [Self; 5] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::Add,
+    ];
+
+    #[inline]
+    fn blend_channel(self, s: f32, d: f32) -> f32 {
+        match self {
+            Self::Normal => s,
+            Self::Multiply => s * d,
+            Self::Screen => 1.0 - (1.0 - s) * (1.0 - d),
+            Self::Overlay => {
+                if d < 0.5 {
+                    2.0 * s * d
+                } else {
+                    1.0 - 2.0 * (1.0 - s) * (1.0 - d)
+                }
+            }
+            Self::Add => (s + d).min(1.0),
+        }
     }
 }
 
@@ -211,6 +251,41 @@ impl CanvasBuffer {
         &self.pixels
     }
 
+    /// Returns `true` if any pixel has non-zero alpha.
+    #[must_use]
+    pub fn has_ink(&self) -> bool {
+        self.pixels.iter().skip(3).step_by(4).any(|&a| a > 0)
+    }
+
+    /// Tight bounding box of all non-transparent pixels, or `None` if empty.
+    #[must_use]
+    pub fn content_bounds(&self) -> Option<DirtyRect> {
+        let mut min_x = u32::MAX;
+        let mut max_x = 0u32;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
+        for y in 0..self.height {
+            let row = (y as usize) * (self.width as usize);
+            for x in 0..self.width {
+                if self.pixels[(row + x as usize) * 4 + 3] > 0 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if min_x > max_x || min_y > max_y {
+            return None;
+        }
+        Some(DirtyRect {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x + 1,
+            height: max_y - min_y + 1,
+        })
+    }
+
     /// Fills every pixel with `color`.
     pub fn fill(&mut self, color: Rgba) {
         let (chunks, _) = self.pixels.as_chunks_mut::<4>();
@@ -239,7 +314,7 @@ impl CanvasBuffer {
         ))
     }
 
-    fn set_pixel_raw(&mut self, x: u32, y: u32, color: Rgba) {
+    pub(crate) fn set_pixel_unchecked(&mut self, x: u32, y: u32, color: Rgba) {
         if let Some(idx) = self.pixel_index(x, y) {
             self.pixels[idx] = color.r;
             self.pixels[idx + 1] = color.g;
@@ -248,15 +323,115 @@ impl CanvasBuffer {
         }
     }
 
-    /// Flood-fills contiguous matching pixels starting at `(start_x, start_y)`.
+    /// Bilinearly samples the buffer at floating-point pixel coordinates `(u, v)`.
+    #[must_use]
+    pub fn sample_bilinear(&self, u: f32, v: f32) -> Rgba {
+        let fx = (u - 0.5).clamp(0.0, (self.width.saturating_sub(1)) as f32);
+        let fy = (v - 0.5).clamp(0.0, (self.height.saturating_sub(1)) as f32);
+        let x0 = fx.floor() as u32;
+        let y0 = fy.floor() as u32;
+        let x1 = (x0 + 1).min(self.width.saturating_sub(1));
+        let y1 = (y0 + 1).min(self.height.saturating_sub(1));
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+
+        let p00 = self.pixel(x0, y0).unwrap_or(Rgba::TRANSPARENT);
+        let p10 = self.pixel(x1, y0).unwrap_or(Rgba::TRANSPARENT);
+        let p01 = self.pixel(x0, y1).unwrap_or(Rgba::TRANSPARENT);
+        let p11 = self.pixel(x1, y1).unwrap_or(Rgba::TRANSPARENT);
+
+        let bilerp_premul =
+            |c00: u8, a00: u8, c10: u8, a10: u8, c01: u8, a01: u8, c11: u8, a11: u8| -> f32 {
+                let v00 = f32::from(c00) * (f32::from(a00) / 255.0);
+                let v10 = f32::from(c10) * (f32::from(a10) / 255.0);
+                let v01 = f32::from(c01) * (f32::from(a01) / 255.0);
+                let v11 = f32::from(c11) * (f32::from(a11) / 255.0);
+                let top = v00 + (v10 - v00) * tx;
+                let bot = v01 + (v11 - v01) * tx;
+                top + (bot - top) * ty
+            };
+
+        let a0 = f32::from(p00.a) + (f32::from(p10.a) - f32::from(p00.a)) * tx;
+        let a1 = f32::from(p01.a) + (f32::from(p11.a) - f32::from(p01.a)) * tx;
+        let a = a0 + (a1 - a0) * ty;
+        if a <= 0.5 {
+            return Rgba::TRANSPARENT;
+        }
+        let inv_a = 255.0 / a;
+        let r = (bilerp_premul(p00.r, p00.a, p10.r, p10.a, p01.r, p01.a, p11.r, p11.a) * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let g = (bilerp_premul(p00.g, p00.a, p10.g, p10.a, p01.g, p01.a, p11.g, p11.a) * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let b = (bilerp_premul(p00.b, p00.a, p10.b, p10.a, p01.b, p01.a, p11.b, p11.a) * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        Rgba::new(r, g, b, a.round().clamp(0.0, 255.0) as u8)
+    }
+
+    pub(crate) fn blend_pixel_at(&mut self, x: u32, y: u32, color: Rgba, opacity: f32) {
+        if let Some(idx) = self.pixel_index(x, y) {
+            let src_a = (f32::from(color.a) / 255.0) * opacity.clamp(0.0, 1.0);
+            blend_pixel_with_mode(
+                &mut self.pixels[idx..idx + 4],
+                color.r,
+                color.g,
+                color.b,
+                src_a,
+                BlendMode::Normal,
+            );
+        }
+    }
+
+    /// Mirrors all pixels horizontally in place.
+    pub fn flip_horizontal(&mut self) {
+        let w = self.width as usize;
+        for y in 0..self.height as usize {
+            let row = y * w * 4;
+            for x in 0..(w / 2) {
+                let a = row + x * 4;
+                let b = row + (w - 1 - x) * 4;
+                for c in 0..4 {
+                    self.pixels.swap(a + c, b + c);
+                }
+            }
+        }
+    }
+
+    /// Mirrors all pixels vertically in place.
+    pub fn flip_vertical(&mut self) {
+        let w = self.width as usize;
+        let row_bytes = w * 4;
+        for y in 0..(self.height as usize / 2) {
+            let top = y * row_bytes;
+            let bot = (self.height as usize - 1 - y) * row_bytes;
+            for i in 0..row_bytes {
+                self.pixels.swap(top + i, bot + i);
+            }
+        }
+    }
+
+    /// Flood-fills contiguous matching pixels starting at `(start_x, start_y)`,
+    /// optionally constrained to `selection` and `alpha_lock`.
     pub fn flood_fill(
         &mut self,
         start_x: u32,
         start_y: u32,
         fill_color: Rgba,
         tolerance: u8,
+        alpha_lock: bool,
+        selection: Option<&SelectionMask>,
     ) -> Option<DirtyRect> {
+        if let Some(sel) = selection
+            && !sel.contains(start_x, start_y)
+        {
+            return None;
+        }
         let target = self.pixel(start_x, start_y)?;
+        if alpha_lock && target.a == 0 {
+            return None;
+        }
         if target == fill_color {
             return None;
         }
@@ -274,7 +449,13 @@ impl CanvasBuffer {
         let mut max_y = start_y;
 
         while let Some((x, y)) = queue.pop_front() {
-            self.set_pixel_raw(x, y, fill_color);
+            let cur = self.pixel(x, y).unwrap_or(Rgba::TRANSPARENT);
+            let applied = if alpha_lock {
+                Rgba::new(fill_color.r, fill_color.g, fill_color.b, cur.a)
+            } else {
+                fill_color
+            };
+            self.set_pixel_unchecked(x, y, applied);
             min_x = min_x.min(x);
             max_x = max_x.max(x);
             min_y = min_y.min(y);
@@ -287,11 +468,17 @@ impl CanvasBuffer {
                 (y + 1 < self.height).then_some((x, y + 1)),
             ];
             for (nx, ny) in neighbors.into_iter().flatten() {
+                if let Some(sel) = selection
+                    && !sel.contains(nx, ny)
+                {
+                    continue;
+                }
                 let v_idx = ny as usize * w + nx as usize;
                 if visited[v_idx] {
                     continue;
                 }
                 if let Some(px) = self.pixel(nx, ny)
+                    && (!alpha_lock || px.a > 0)
                     && px.within_tolerance(target, tolerance)
                 {
                     visited[v_idx] = true;
@@ -308,8 +495,15 @@ impl CanvasBuffer {
         })
     }
 
-    /// Stamps a single circular dab centered at `(cx, cy)` and returns the modified [`DirtyRect`].
-    pub fn draw_dab(&mut self, cx: f32, cy: f32, brush: &BrushSettings) -> Option<DirtyRect> {
+    /// Stamps a single circular dab centered at `(cx, cy)` respecting `alpha_lock` and `selection`.
+    pub fn draw_dab(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        brush: &BrushSettings,
+        alpha_lock: bool,
+        selection: Option<&SelectionMask>,
+    ) -> Option<DirtyRect> {
         let radius = (brush.size * 0.5).max(0.5);
         let radius_sq = radius * radius;
         let max_x = (self.width as i32) - 1;
@@ -339,6 +533,11 @@ impl CanvasBuffer {
             let row_offset = (py as u32 * self.width) as usize;
 
             for px in x0..=x1 {
+                if let Some(sel) = selection
+                    && !sel.contains(px as u32, py as u32)
+                {
+                    continue;
+                }
                 let dx = (px as f32 + 0.5) - cx;
                 let dist_sq = dx * dx + dy_sq;
                 if dist_sq > radius_sq {
@@ -359,16 +558,27 @@ impl CanvasBuffer {
                 let idx = (row_offset + px as usize) * 4;
                 match brush.mode {
                     BrushMode::Brush => {
+                        let dst_alpha = self.pixels[idx + 3];
+                        if alpha_lock && dst_alpha == 0 {
+                            continue;
+                        }
                         let src_a = src_alpha_base * falloff;
-                        blend_pixel_over(
+                        blend_pixel_with_mode(
                             &mut self.pixels[idx..idx + 4],
                             brush.color.r,
                             brush.color.g,
                             brush.color.b,
                             src_a,
+                            BlendMode::Normal,
                         );
+                        if alpha_lock {
+                            self.pixels[idx + 3] = dst_alpha;
+                        }
                     }
                     BrushMode::Eraser => {
+                        if alpha_lock {
+                            continue;
+                        }
                         let remaining = 1.0 - strength;
                         let new_a = (f32::from(self.pixels[idx + 3]) * remaining).round();
                         self.pixels[idx + 3] = new_a.clamp(0.0, 255.0) as u8;
@@ -385,15 +595,17 @@ impl CanvasBuffer {
         DirtyRect::from_inclusive_bounds(x0, y0, x1, y1, self.width, self.height)
     }
 
-    /// Draws an interpolated stroke segment from `(x0, y0)` to `(x1, y1)` and returns its combined [`DirtyRect`].
+    /// Draws an interpolated stroke segment from `from` to `to` and returns its combined [`DirtyRect`].
     pub fn draw_stroke_segment(
         &mut self,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
+        from: (f32, f32),
+        to: (f32, f32),
         brush: &BrushSettings,
+        alpha_lock: bool,
+        selection: Option<&SelectionMask>,
     ) -> Option<DirtyRect> {
+        let (x0, y0) = from;
+        let (x1, y1) = to;
         let dx = x1 - x0;
         let dy = y1 - y0;
         let dist = (dx * dx + dy * dy).sqrt();
@@ -403,7 +615,9 @@ impl CanvasBuffer {
         let mut dirty: Option<DirtyRect> = None;
         for i in 0..=steps {
             let t = (i as f32) / (steps as f32);
-            if let Some(dab_rect) = self.draw_dab(x0 + dx * t, y0 + dy * t, brush) {
+            if let Some(dab_rect) =
+                self.draw_dab(x0 + dx * t, y0 + dy * t, brush, alpha_lock, selection)
+            {
                 dirty = Some(match dirty {
                     Some(prev) => prev.union(dab_rect),
                     None => dab_rect,
@@ -413,8 +627,14 @@ impl CanvasBuffer {
         dirty
     }
 
-    /// Alpha-composites `src` over `self`, optionally multiplied by `opacity` and `tint`.
-    pub fn composite_over(&mut self, src: &Self, opacity: f32, tint: Option<[u8; 3]>) {
+    /// Alpha-composites `src` over `self` using `blend_mode`, `opacity`, and optional `tint`.
+    pub fn composite_over_with_mode(
+        &mut self,
+        src: &Self,
+        opacity: f32,
+        tint: Option<[u8; 3]>,
+        blend_mode: BlendMode,
+    ) {
         if self.width != src.width || self.height != src.height {
             return;
         }
@@ -434,8 +654,13 @@ impl CanvasBuffer {
                 Some([tr, tg, tb]) => (tr, tg, tb),
                 None => (src_px[0], src_px[1], src_px[2]),
             };
-            blend_pixel_over(dst_px, r, g, b, src_a);
+            blend_pixel_with_mode(dst_px, r, g, b, src_a, blend_mode);
         }
+    }
+
+    /// Alpha-composites `src` over `self` in [`BlendMode::Normal`].
+    pub fn composite_over(&mut self, src: &Self, opacity: f32, tint: Option<[u8; 3]>) {
+        self.composite_over_with_mode(src, opacity, tint, BlendMode::Normal);
     }
 
     /// Copies only the pixels within `rect` from `src` into `self`.
@@ -459,6 +684,7 @@ impl CanvasBuffer {
         rect: DirtyRect,
         opacity: f32,
         tint: Option<[u8; 3]>,
+        blend_mode: BlendMode,
     ) {
         if self.width != src.width || self.height != src.height {
             return;
@@ -485,7 +711,7 @@ impl CanvasBuffer {
                     Some([tr, tg, tb]) => (tr, tg, tb),
                     None => (src_px[0], src_px[1], src_px[2]),
                 };
-                blend_pixel_over(dst_px, r, g, b, src_a);
+                blend_pixel_with_mode(dst_px, r, g, b, src_a, blend_mode);
             }
         }
     }
@@ -526,7 +752,14 @@ impl CanvasBuffer {
     }
 }
 
-fn blend_pixel_over(dst: &mut [u8], src_r: u8, src_g: u8, src_b: u8, src_a: f32) {
+fn blend_pixel_with_mode(
+    dst: &mut [u8],
+    src_r: u8,
+    src_g: u8,
+    src_b: u8,
+    src_a: f32,
+    mode: BlendMode,
+) {
     if src_a <= 0.0 {
         return;
     }
@@ -537,15 +770,27 @@ fn blend_pixel_over(dst: &mut [u8], src_r: u8, src_g: u8, src_b: u8, src_a: f32)
         return;
     }
 
+    let sr = f32::from(src_r) / 255.0;
+    let sg = f32::from(src_g) / 255.0;
+    let sb = f32::from(src_b) / 255.0;
+    let dr = f32::from(dst[0]) / 255.0;
+    let dg = f32::from(dst[1]) / 255.0;
+    let db = f32::from(dst[2]) / 255.0;
+
     let inv_out_a = 1.0 / out_a;
-    let blend_channel = |s: u8, d: u8| -> u8 {
-        let val = (f32::from(s) * src_a + f32::from(d) * dst_a * (1.0 - src_a)) * inv_out_a;
-        val.round().clamp(0.0, 255.0) as u8
+    let mix_channel = |s: f32, d: f32| -> u8 {
+        let blended = if dst_a > 0.0 {
+            mode.blend_channel(s, d)
+        } else {
+            s
+        };
+        let premul = src_a * ((1.0 - dst_a) * s + dst_a * blended) + (1.0 - src_a) * dst_a * d;
+        (premul * inv_out_a * 255.0).round().clamp(0.0, 255.0) as u8
     };
 
-    dst[0] = blend_channel(src_r, dst[0]);
-    dst[1] = blend_channel(src_g, dst[1]);
-    dst[2] = blend_channel(src_b, dst[2]);
+    dst[0] = mix_channel(sr, dr);
+    dst[1] = mix_channel(sg, dg);
+    dst[2] = mix_channel(sb, db);
     dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
@@ -564,7 +809,7 @@ mod tests {
             hardness: 1.0,
         };
         let dirty = buf
-            .draw_stroke_segment(8.0, 16.0, 24.0, 16.0, &brush)
+            .draw_stroke_segment((8.0, 16.0), (24.0, 16.0), &brush, false, None)
             .expect("stroke produces dirty rect");
         assert!(dirty.width >= 16);
 
@@ -579,9 +824,41 @@ mod tests {
             hardness: 1.0,
             ..brush
         };
-        buf.draw_dab(16.0, 16.0, &eraser);
+        buf.draw_dab(16.0, 16.0, &eraser, false, None);
         let erased = buf.pixel(16, 16).expect("pixel inside canvas");
         assert_eq!(erased.a, 0);
+    }
+
+    #[test]
+    fn alpha_lock_protects_transparent_pixels() {
+        let mut buf = CanvasBuffer::new(16, 16);
+        let initial = BrushSettings {
+            color: Rgba::new(20, 20, 20, 255),
+            size: 4.0,
+            hardness: 1.0,
+            ..BrushSettings::default()
+        };
+        buf.draw_dab(8.0, 8.0, &initial, false, None);
+
+        let shade = BrushSettings {
+            color: Rgba::new(255, 0, 0, 255),
+            size: 14.0,
+            hardness: 1.0,
+            ..BrushSettings::default()
+        };
+        buf.draw_dab(8.0, 8.0, &shade, true, None);
+        assert_eq!(buf.pixel(8, 8).unwrap().r, 255);
+        assert_eq!(buf.pixel(1, 1).unwrap().a, 0);
+    }
+
+    #[test]
+    fn multiply_blend_darkens_underlying_color() {
+        let mut dst = CanvasBuffer::filled(4, 4, Rgba::new(200, 100, 50, 255));
+        let src = CanvasBuffer::filled(4, 4, Rgba::new(128, 255, 255, 255));
+        dst.composite_over_with_mode(&src, 1.0, None, BlendMode::Multiply);
+        let px = dst.pixel(0, 0).unwrap();
+        assert!(px.r < 110);
+        assert_eq!(px.g, 100);
     }
 
     #[test]
@@ -594,14 +871,14 @@ mod tests {
             opacity: 1.0,
             hardness: 1.0,
         };
-        // Draw closed box around (3..=6, 3..=6)
-        buf.draw_stroke_segment(2.5, 2.5, 7.5, 2.5, &border);
-        buf.draw_stroke_segment(7.5, 2.5, 7.5, 7.5, &border);
-        buf.draw_stroke_segment(7.5, 7.5, 2.5, 7.5, &border);
-        buf.draw_stroke_segment(2.5, 7.5, 2.5, 2.5, &border);
+        buf.draw_stroke_segment((2.5, 2.5), (7.5, 2.5), &border, false, None);
+        buf.draw_stroke_segment((7.5, 2.5), (7.5, 7.5), &border, false, None);
+        buf.draw_stroke_segment((7.5, 7.5), (2.5, 7.5), &border, false, None);
+        buf.draw_stroke_segment((2.5, 7.5), (2.5, 2.5), &border, false, None);
 
         let fill = Rgba::new(40, 180, 240, 255);
-        buf.flood_fill(5, 5, fill, 12).expect("flood fill rect");
+        buf.flood_fill(5, 5, fill, 12, false, None)
+            .expect("flood fill rect");
         assert_eq!(buf.pixel(5, 5), Some(fill));
         assert_eq!(buf.pixel(0, 0), Some(Rgba::TRANSPARENT));
     }
@@ -612,13 +889,13 @@ mod tests {
         let mut layer = CanvasBuffer::new(16, 16);
         let brush = BrushSettings::default();
         let rect = layer
-            .draw_stroke_segment(4.0, 4.0, 10.0, 10.0, &brush)
+            .draw_stroke_segment((4.0, 4.0), (10.0, 10.0), &brush, false, None)
             .expect("dirty rect");
 
         full.composite_over(&layer, 1.0, None);
 
         let mut region_dst = CanvasBuffer::filled(16, 16, Rgba::WHITE);
-        region_dst.composite_region_over(&layer, rect, 1.0, None);
+        region_dst.composite_region_over(&layer, rect, 1.0, None, BlendMode::Normal);
 
         let mut full_bytes = Vec::new();
         let mut region_bytes = Vec::new();

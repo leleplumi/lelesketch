@@ -2,26 +2,26 @@
 
 mod color_wheel;
 mod icons;
+mod panels;
 mod theme;
 
 use color_wheel::ColorWheelState;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use icons::{IconKind, icon_button, paint_icon};
+use icons::{IconKind, icon_button};
 use lelesketch_core::{
-    BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, HistoryStack, Language,
-    Project, Rgba, StrokeRecorder, TextKey,
+    BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, FloatingTransform,
+    HistoryStack, Language, PixelDelta, Project, Rgba, SelectionMask, StrokeRecorder, TextKey,
 };
 use theme::{
-    ACCENT_BLUE, ACCENT_ROW, BG_CANVAS_SURROUND, BG_PANEL, BG_PANEL_DARK, BG_WIDGET,
-    BG_WIDGET_HOVER, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, apply_studio_theme, docker_header,
-    int_scrub_bar, scrub_bar,
+    ACCENT_BLUE, BG_CANVAS_SURROUND, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED,
+    TEXT_PRIMARY, apply_studio_theme, scrub_bar,
 };
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1360.0, 840.0])
-            .with_min_inner_size([920.0, 600.0])
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([920.0, 620.0])
             .with_title("lelesketch"),
         ..Default::default()
     };
@@ -37,7 +37,10 @@ fn main() -> eframe::Result<()> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveTool {
+pub(crate) enum ActiveTool {
+    MoveTransform,
+    RectSelect,
+    LassoSelect,
     Brush,
     Eraser,
     Bucket,
@@ -45,31 +48,49 @@ enum ActiveTool {
     Eyedropper,
 }
 
-struct LelesketchApp {
-    project: Project,
-    tool: ActiveTool,
-    active_preset: Option<BrushPreset>,
-    brush: BrushSettings,
-    fg_color: Rgba,
-    bg_color: Rgba,
-    bucket_tolerance: u8,
-    color_wheel: ColorWheelState,
-    language: Language,
-    is_playing: bool,
-    playback_accumulator: f32,
-    history: HistoryStack,
-    active_stroke: Option<StrokeRecorder>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransformDragMode {
+    Move,
+    ScaleCorner(usize),
+    Rotate,
+}
+
+pub(crate) struct LelesketchApp {
+    pub(crate) project: Project,
+    pub(crate) tool: ActiveTool,
+    pub(crate) active_preset: Option<BrushPreset>,
+    pub(crate) brush: BrushSettings,
+    pub(crate) fg_color: Rgba,
+    pub(crate) bg_color: Rgba,
+    pub(crate) bucket_tolerance: u8,
+    pub(crate) color_wheel: ColorWheelState,
+    pub(crate) language: Language,
+    pub(crate) is_playing: bool,
+    pub(crate) playback_accumulator: f32,
+    pub(crate) history: HistoryStack,
+    pub(crate) active_stroke: Option<StrokeRecorder>,
+    pub(crate) selection: Option<SelectionMask>,
+    pub(crate) selection_outline: Vec<Pos2>,
+    rect_select_anchor: Option<Pos2>,
+    rect_select_current: Option<Pos2>,
+    lasso_points: Vec<Pos2>,
+    clipboard: Option<(CanvasBuffer, f32, f32)>,
+    pub(crate) floating_transform: Option<FloatingTransform>,
+    transform_snapshot: Option<(u64, usize, CanvasBuffer)>,
+    transform_drag: Option<(TransformDragMode, Pos2)>,
     ruler_anchor: Option<Pos2>,
     ruler_current: Option<Pos2>,
+    pub(crate) renaming_layer: Option<usize>,
+    pub(crate) rename_buffer: String,
     canvas_texture: Option<egui::TextureHandle>,
     underlay_cache: Option<CanvasBuffer>,
     composite_cache: Option<CanvasBuffer>,
     full_rebuild_needed: bool,
     pending_dirty: Option<DirtyRect>,
     patch_rgba: Vec<u8>,
-    is_drawing: bool,
-    stroke_p0: Option<Pos2>,
-    stroke_p1: Option<Pos2>,
+    pub(crate) is_drawing: bool,
+    pub(crate) stroke_p0: Option<Pos2>,
+    pub(crate) stroke_p1: Option<Pos2>,
     zoom: f32,
     pan: Vec2,
 }
@@ -97,8 +118,19 @@ impl LelesketchApp {
             playback_accumulator: 0.0,
             history: HistoryStack::new(64),
             active_stroke: None,
+            selection: None,
+            selection_outline: Vec::new(),
+            rect_select_anchor: None,
+            rect_select_current: None,
+            lasso_points: Vec::new(),
+            clipboard: None,
+            floating_transform: None,
+            transform_snapshot: None,
+            transform_drag: None,
             ruler_anchor: None,
             ruler_current: None,
+            renaming_layer: None,
+            rename_buffer: String::new(),
             canvas_texture: None,
             underlay_cache: None,
             composite_cache: None,
@@ -113,45 +145,181 @@ impl LelesketchApp {
         }
     }
 
-    fn t(&self, key: TextKey) -> &'static str {
+    pub(crate) fn t(&self, key: TextKey) -> &'static str {
         self.language.text(key)
     }
 
-    fn invalidate_full_canvas(&mut self) {
+    pub(crate) fn invalidate_full_canvas(&mut self) {
         self.full_rebuild_needed = true;
         self.pending_dirty = None;
     }
 
-    fn set_fg_color(&mut self, color: Rgba) {
+    pub(crate) fn set_fg_color(&mut self, color: Rgba) {
         self.fg_color = color;
         self.brush.color = color;
         self.color_wheel.set_from_rgba(color);
     }
 
-    fn swap_fg_bg(&mut self) {
+    pub(crate) fn swap_fg_bg(&mut self) {
         std::mem::swap(&mut self.fg_color, &mut self.bg_color);
         self.brush.color = self.fg_color;
         self.color_wheel.set_from_rgba(self.fg_color);
     }
 
-    fn select_tool(&mut self, tool: ActiveTool) {
+    pub(crate) fn select_tool(&mut self, tool: ActiveTool) {
+        if tool != ActiveTool::MoveTransform {
+            self.commit_floating_transform();
+        }
         self.tool = tool;
         self.is_drawing = false;
         self.stroke_p0 = None;
         self.stroke_p1 = None;
         self.ruler_anchor = None;
         self.ruler_current = None;
+        self.rect_select_anchor = None;
+        self.rect_select_current = None;
+        self.lasso_points.clear();
+
         match tool {
             ActiveTool::Eraser => self.brush.mode = BrushMode::Eraser,
             ActiveTool::Brush | ActiveTool::Ruler => {
                 self.brush.mode = BrushMode::Brush;
                 self.brush.color = self.fg_color;
             }
-            ActiveTool::Bucket | ActiveTool::Eyedropper => {}
+            _ => {}
+        }
+    }
+
+    fn begin_floating_transform(&mut self) {
+        if self.floating_transform.is_some() {
+            return;
+        }
+        let Some(layer) = self.project.active_layer_ref() else {
+            return;
+        };
+        if layer.locked {
+            return;
+        }
+        let before_buf = layer
+            .resolved_cel(self.project.active_frame)
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
+        let sel = self.selection.take();
+        self.selection_outline.clear();
+
+        if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
+            // If cel was newly created from a held frame, copy the resolved pixels into it first.
+            if !cel.has_ink() && before_buf.has_ink() {
+                *cel = before_buf.clone();
+            }
+            if let Some(xform) = FloatingTransform::lift_from_buffer(cel, sel.as_ref()) {
+                self.transform_snapshot = Some((layer_id, self.project.active_frame, before_buf));
+                self.floating_transform = Some(xform);
+                self.invalidate_full_canvas();
+            }
+        }
+    }
+
+    pub(crate) fn commit_floating_transform(&mut self) {
+        let Some(xform) = self.floating_transform.take() else {
+            return;
+        };
+        let snapshot = self.transform_snapshot.take();
+        self.transform_drag = None;
+
+        if let Some((layer_id, frame_idx, before_buf)) = snapshot
+            && let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == layer_id)
+        {
+            let cel = layer.ensure_cel_mut(frame_idx, self.project.width, self.project.height);
+            xform.render_into(cel, 1.0);
+            let rect = cel.full_rect();
+            let before_rgba = before_buf.as_bytes().to_vec();
+            let after_rgba = cel.as_bytes().to_vec();
+            if before_rgba != after_rgba {
+                self.history.push(PixelDelta {
+                    layer_id,
+                    frame_idx,
+                    rect,
+                    before_rgba,
+                    after_rgba,
+                });
+            }
+        }
+        self.invalidate_full_canvas();
+    }
+
+    fn cancel_floating_transform(&mut self) {
+        let Some(_) = self.floating_transform.take() else {
+            return;
+        };
+        self.transform_drag = None;
+        if let Some((layer_id, frame_idx, before_buf)) = self.transform_snapshot.take()
+            && let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == layer_id)
+        {
+            layer.cels.insert(frame_idx, before_buf);
+        }
+        self.invalidate_full_canvas();
+    }
+
+    fn copy_selection(&mut self) {
+        let Some(sel) = &self.selection else {
+            return;
+        };
+        if let Some(cel) = self.project.active_cel_ref()
+            && let Some(copied) = sel.copy_from(cel)
+        {
+            self.clipboard = Some((copied, sel.bounds.x as f32, sel.bounds.y as f32));
+        }
+    }
+
+    fn cut_selection(&mut self) {
+        self.copy_selection();
+        self.delete_selection_pixels();
+    }
+
+    fn delete_selection_pixels(&mut self) {
+        let Some(sel) = self.selection.clone() else {
+            return;
+        };
+        let frame_idx = self.project.active_frame;
+        let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() else {
+            return;
+        };
+        let snapshot = cel.clone();
+        if let Some(rect) = sel.clear_on(cel) {
+            let mut before_rgba = Vec::new();
+            let mut after_rgba = Vec::new();
+            snapshot.write_region_rgba(rect, &mut before_rgba);
+            cel.write_region_rgba(rect, &mut after_rgba);
+            self.history.push(PixelDelta {
+                layer_id,
+                frame_idx,
+                rect,
+                before_rgba,
+                after_rgba,
+            });
+            self.invalidate_full_canvas();
+        }
+    }
+
+    fn paste_clipboard(&mut self) {
+        let Some((buf, ox, oy)) = self.clipboard.clone() else {
+            return;
+        };
+        self.commit_floating_transform();
+        self.selection = None;
+        self.selection_outline.clear();
+        let frame_idx = self.project.active_frame;
+        if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
+            self.transform_snapshot = Some((layer_id, frame_idx, cel.clone()));
+            self.floating_transform = Some(FloatingTransform::new(buf, ox + 12.0, oy + 12.0));
+            self.tool = ActiveTool::MoveTransform;
+            self.invalidate_full_canvas();
         }
     }
 
     fn perform_undo(&mut self) {
+        self.cancel_floating_transform();
         if let Some(delta) = self.history.pop_undo()
             && self.project.apply_delta(&delta, true)
         {
@@ -161,6 +329,7 @@ impl LelesketchApp {
     }
 
     fn perform_redo(&mut self) {
+        self.cancel_floating_transform();
         if let Some(delta) = self.history.pop_redo()
             && self.project.apply_delta(&delta, false)
         {
@@ -172,18 +341,24 @@ impl LelesketchApp {
     fn finish_active_stroke(&mut self) {
         if let (Some(p0), Some(p1)) = (self.stroke_p0, self.stroke_p1) {
             let mid = p0.lerp(p1, 0.5);
-            let dirty = self
-                .project
-                .draw_stroke_segment(mid.x, mid.y, p1.x, p1.y, &self.brush);
+            let dirty = self.project.draw_stroke_segment(
+                mid.x,
+                mid.y,
+                p1.x,
+                p1.y,
+                &self.brush,
+                self.selection.as_ref(),
+            );
             self.record_dirty(dirty);
         }
         if let Some(recorder) = self.active_stroke.take()
             && let Some(layer) = self
                 .project
-                .frames
-                .get(recorder.frame_idx)
-                .and_then(|f| f.layers.get(recorder.layer_idx))
-            && let Some(delta) = recorder.finish(&layer.buffer)
+                .layers
+                .iter()
+                .find(|l| l.id == recorder.layer_id)
+            && let Some(cel) = layer.cels.get(&recorder.frame_idx)
+            && let Some(delta) = recorder.finish(cel)
         {
             self.history.push(delta);
         }
@@ -206,6 +381,34 @@ impl LelesketchApp {
                 }
             } else if cmd && i.key_pressed(egui::Key::Y) {
                 self.perform_redo();
+            } else if cmd && i.key_pressed(egui::Key::C) {
+                self.copy_selection();
+            } else if cmd && i.key_pressed(egui::Key::X) {
+                self.cut_selection();
+            } else if cmd && i.key_pressed(egui::Key::V) {
+                self.paste_clipboard();
+            } else if cmd && i.key_pressed(egui::Key::D) {
+                self.selection = None;
+                self.selection_outline.clear();
+            } else if i.key_pressed(egui::Key::Enter) && self.floating_transform.is_some() {
+                self.commit_floating_transform();
+            } else if i.key_pressed(egui::Key::Escape) {
+                if self.floating_transform.is_some() {
+                    self.cancel_floating_transform();
+                } else {
+                    self.selection = None;
+                    self.selection_outline.clear();
+                }
+            } else if (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
+                && self.selection.is_some()
+            {
+                self.delete_selection_pixels();
+            } else if i.key_pressed(egui::Key::V) {
+                self.select_tool(ActiveTool::MoveTransform);
+            } else if i.key_pressed(egui::Key::M) {
+                self.select_tool(ActiveTool::RectSelect);
+            } else if i.key_pressed(egui::Key::Q) {
+                self.select_tool(ActiveTool::LassoSelect);
             } else if i.key_pressed(egui::Key::B) {
                 self.select_tool(ActiveTool::Brush);
             } else if i.key_pressed(egui::Key::E) {
@@ -223,13 +426,17 @@ impl LelesketchApp {
     }
 
     fn advance_playback(&mut self, ctx: &egui::Context) {
-        if !self.is_playing || self.project.frames.len() <= 1 {
+        if !self.is_playing || self.project.frame_count() <= 1 {
             return;
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         let base_frame_secs = 1.0 / self.project.fps.max(1.0);
-        let hold = self.project.frames[self.project.active_frame]
-            .duration_frames
+        let hold = self
+            .project
+            .frame_holds
+            .get(self.project.active_frame)
+            .copied()
+            .unwrap_or(1)
             .max(1) as f32;
         let frame_duration = base_frame_secs * hold;
 
@@ -243,16 +450,58 @@ impl LelesketchApp {
     }
 
     fn sync_texture(&mut self, ctx: &egui::Context) {
+        if self.floating_transform.is_some() {
+            // Composite with active floating transform on top of active layer
+            let mut composite = self.project.render_underlay(!self.is_playing);
+            for (idx, layer) in self
+                .project
+                .layers
+                .iter()
+                .enumerate()
+                .skip(self.project.active_layer)
+            {
+                if !layer.visible {
+                    continue;
+                }
+                let mut cel = layer
+                    .resolved_cel(self.project.active_frame)
+                    .map(|(_, b)| b.clone())
+                    .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
+                if idx == self.project.active_layer
+                    && let Some(xform) = &self.floating_transform
+                {
+                    xform.render_into(&mut cel, 1.0);
+                }
+                composite.composite_over_with_mode(&cel, layer.opacity, None, layer.blend_mode);
+            }
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [composite.width() as usize, composite.height() as usize],
+                composite.as_bytes(),
+            );
+            match &mut self.canvas_texture {
+                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                None => {
+                    self.canvas_texture = Some(ctx.load_texture(
+                        "canvas_composite",
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+            }
+            self.composite_cache = Some(composite);
+            self.full_rebuild_needed = false;
+            self.pending_dirty = None;
+            return;
+        }
+
         if self.full_rebuild_needed || self.canvas_texture.is_none() {
             let underlay = self.project.render_underlay(!self.is_playing);
             let mut composite = underlay.clone();
-            for layer in self.project.frames[self.project.active_frame]
-                .layers
-                .iter()
-                .skip(self.project.active_layer)
-            {
-                if layer.visible {
-                    composite.composite_over(&layer.buffer, layer.opacity, None);
+            for layer in self.project.layers.iter().skip(self.project.active_layer) {
+                if layer.visible
+                    && let Some((_, cel)) = layer.resolved_cel(self.project.active_frame)
+                {
+                    composite.composite_over_with_mode(cel, layer.opacity, None, layer.blend_mode);
                 }
             }
 
@@ -364,7 +613,7 @@ impl LelesketchApp {
                                 .min_size(Vec2::new(0.0, 22.0)),
                         )
                         .clicked()
-                        && let Some(delta) = self.project.clear_active_layer()
+                        && let Some(delta) = self.project.clear_active_cel()
                     {
                         self.history.push(delta);
                         self.invalidate_full_canvas();
@@ -373,12 +622,124 @@ impl LelesketchApp {
                     ui.separator();
 
                     match self.tool {
+                        ActiveTool::MoveTransform => {
+                            if self.floating_transform.is_some() {
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::FlipHorizontal))
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                    && let Some(xform) = &mut self.floating_transform
+                                {
+                                    xform.flip_x = !xform.flip_x;
+                                    self.invalidate_full_canvas();
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::FlipVertical))
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                    && let Some(xform) = &mut self.floating_transform
+                                {
+                                    xform.flip_y = !xform.flip_y;
+                                    self.invalidate_full_canvas();
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::Apply))
+                                            .selected(true)
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.commit_floating_transform();
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::Cancel))
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.cancel_floating_transform();
+                                }
+                            } else {
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::FlipHorizontal))
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                    && let Some(delta) = self.project.flip_active_cel(true)
+                                {
+                                    self.history.push(delta);
+                                    self.invalidate_full_canvas();
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(self.t(TextKey::FlipVertical))
+                                            .min_size(Vec2::new(0.0, 22.0)),
+                                    )
+                                    .clicked()
+                                    && let Some(delta) = self.project.flip_active_cel(false)
+                                {
+                                    self.history.push(delta);
+                                    self.invalidate_full_canvas();
+                                }
+                            }
+                        }
+                        ActiveTool::RectSelect | ActiveTool::LassoSelect => {
+                            let has_sel = self.selection.is_some();
+                            if ui
+                                .add_enabled(
+                                    has_sel,
+                                    egui::Button::new(self.t(TextKey::Copy))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.copy_selection();
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_sel,
+                                    egui::Button::new(self.t(TextKey::Cut))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.cut_selection();
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.clipboard.is_some(),
+                                    egui::Button::new(self.t(TextKey::Paste))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.paste_clipboard();
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_sel,
+                                    egui::Button::new(self.t(TextKey::Deselect))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                self.selection = None;
+                                self.selection_outline.clear();
+                            }
+                        }
                         ActiveTool::Brush | ActiveTool::Eraser | ActiveTool::Ruler => {
                             let mut op_pct = self.brush.opacity * 100.0;
                             let op_txt = format!("{:.0}%", op_pct);
                             if scrub_bar(
                                 ui,
-                                Vec2::new(152.0, 22.0),
+                                Vec2::new(146.0, 22.0),
                                 self.t(TextKey::Opacity),
                                 &op_txt,
                                 &mut op_pct,
@@ -390,7 +751,7 @@ impl LelesketchApp {
                             let size_txt = format!("{:.0} px", self.brush.size);
                             scrub_bar(
                                 ui,
-                                Vec2::new(142.0, 22.0),
+                                Vec2::new(136.0, 22.0),
                                 self.t(TextKey::BrushSize),
                                 &size_txt,
                                 &mut self.brush.size,
@@ -401,7 +762,7 @@ impl LelesketchApp {
                             let hard_txt = format!("{:.0}%", hard_pct);
                             if scrub_bar(
                                 ui,
-                                Vec2::new(142.0, 22.0),
+                                Vec2::new(136.0, 22.0),
                                 self.t(TextKey::Hardness),
                                 &hard_txt,
                                 &mut hard_pct,
@@ -489,6 +850,24 @@ impl LelesketchApp {
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     let tools = [
+                        (
+                            ActiveTool::MoveTransform,
+                            IconKind::Move,
+                            TextKey::MoveTransform,
+                            "V",
+                        ),
+                        (
+                            ActiveTool::RectSelect,
+                            IconKind::RectSelect,
+                            TextKey::RectSelect,
+                            "M",
+                        ),
+                        (
+                            ActiveTool::LassoSelect,
+                            IconKind::Lasso,
+                            TextKey::LassoSelect,
+                            "Q",
+                        ),
                         (ActiveTool::Brush, IconKind::Brush, TextKey::Brush, "B"),
                         (ActiveTool::Eraser, IconKind::Eraser, TextKey::Eraser, "E"),
                         (ActiveTool::Bucket, IconKind::Bucket, TextKey::Bucket, "G"),
@@ -500,10 +879,13 @@ impl LelesketchApp {
                             "I",
                         ),
                     ];
-                    for (tool, icon, label_key, key_hint) in tools {
-                        let tip = format!("{} ({key_hint})", self.t(label_key));
-                        if icon_button(ui, icon, 32.0, self.tool == tool, true, &tip).clicked() {
-                            self.select_tool(tool);
+                    for (idx, (tool, icon, label_key, key_hint)) in tools.iter().enumerate() {
+                        if idx == 3 {
+                            ui.separator();
+                        }
+                        let tip = format!("{} ({key_hint})", self.t(*label_key));
+                        if icon_button(ui, *icon, 32.0, self.tool == *tool, true, &tip).clicked() {
+                            self.select_tool(*tool);
                         }
                         ui.add_space(2.0);
                     }
@@ -552,647 +934,6 @@ impl LelesketchApp {
             });
     }
 
-    fn render_right_dock(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("right_dock")
-            .default_size(264.0)
-            .min_size(236.0)
-            .max_size(340.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .inner_margin(egui::Margin::same(0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
-            )
-            .show(ui, |ui| {
-                // 1. Color Selector (Triangle inside Hue Ring)
-                docker_header(ui, self.t(TextKey::ColorSelector));
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        ui.vertical_centered(|ui| {
-                            let mut color = self.fg_color;
-                            if self.color_wheel.ui(ui, &mut color, 168.0) {
-                                self.fg_color = color;
-                                if matches!(self.tool, ActiveTool::Brush | ActiveTool::Ruler) {
-                                    self.brush.color = color;
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            let swatches = [
-                                Rgba::new(24, 24, 28, 255),
-                                Rgba::new(255, 255, 255, 255),
-                                Rgba::new(225, 68, 76, 255),
-                                Rgba::new(242, 140, 56, 255),
-                                Rgba::new(242, 198, 60, 255),
-                                Rgba::new(72, 186, 114, 255),
-                                Rgba::new(61, 174, 233, 255),
-                                Rgba::new(152, 96, 224, 255),
-                            ];
-                            let sw_w = ((ui.available_width() - 7.0 * 4.0) / 8.0).max(16.0);
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for swatch in swatches {
-                                let c = Color32::from_rgba_unmultiplied(
-                                    swatch.r, swatch.g, swatch.b, swatch.a,
-                                );
-                                let (r, resp) =
-                                    ui.allocate_exact_size(Vec2::new(sw_w, 16.0), Sense::click());
-                                ui.painter().rect(
-                                    r,
-                                    1.0,
-                                    c,
-                                    Stroke::new(1.0, BORDER_SUBTLE),
-                                    egui::StrokeKind::Inside,
-                                );
-                                if resp.clicked() {
-                                    self.set_fg_color(swatch);
-                                    if self.tool == ActiveTool::Eraser {
-                                        self.select_tool(ActiveTool::Brush);
-                                    }
-                                }
-                            }
-                        });
-                    });
-
-                // 2. Layers
-                docker_header(ui, self.t(TextKey::Layers));
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        let mut layer_op_pct = self
-                            .project
-                            .active_layer_ref()
-                            .map_or(100.0, |l| l.opacity * 100.0);
-                        let layer_op_txt = format!("{:.0}%", layer_op_pct);
-                        let bar_w = ui.available_width();
-                        if scrub_bar(
-                            ui,
-                            Vec2::new(bar_w, 21.0),
-                            self.t(TextKey::Opacity),
-                            &layer_op_txt,
-                            &mut layer_op_pct,
-                            0.0..=100.0,
-                        ) && let Some(layer) = self.project.active_layer_mut()
-                        {
-                            layer.opacity = (layer_op_pct / 100.0).clamp(0.0, 1.0);
-                            self.invalidate_full_canvas();
-                        }
-
-                        ui.add_space(5.0);
-                        let active_frame_idx = self.project.active_frame;
-                        let layer_count = self.project.frames[active_frame_idx].layers.len();
-                        let active_layer = self.project.active_layer;
-                        let mut new_active = None;
-                        let mut toggled_vis = false;
-
-                        let list_w = ui.available_width();
-                        egui::Frame::NONE
-                            .fill(BG_PANEL_DARK)
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                            .show(ui, |ui| {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("layers_scroll")
-                                    .min_scrolled_height(132.0)
-                                    .max_height(155.0)
-                                    .show(ui, |ui| {
-                                        ui.spacing_mut().item_spacing.y = 0.0;
-                                        let frame = &mut self.project.frames[active_frame_idx];
-                                        for idx in (0..layer_count).rev() {
-                                            let layer = &mut frame.layers[idx];
-                                            let is_selected = idx == active_layer;
-                                            let (row_rect, row_resp) = ui.allocate_exact_size(
-                                                Vec2::new(list_w - 2.0, 28.0),
-                                                Sense::click(),
-                                            );
-                                            let bg = if is_selected {
-                                                ACCENT_ROW
-                                            } else if row_resp.hovered() {
-                                                BG_WIDGET_HOVER
-                                            } else {
-                                                BG_PANEL_DARK
-                                            };
-                                            let painter = ui.painter();
-                                            painter.rect_filled(row_rect, 0.0, bg);
-                                            if is_selected {
-                                                let accent_strip = Rect::from_min_size(
-                                                    row_rect.min,
-                                                    Vec2::new(3.0, row_rect.height()),
-                                                );
-                                                painter.rect_filled(accent_strip, 0.0, ACCENT_BLUE);
-                                            }
-                                            painter.line_segment(
-                                                [
-                                                    Pos2::new(row_rect.left(), row_rect.bottom()),
-                                                    Pos2::new(row_rect.right(), row_rect.bottom()),
-                                                ],
-                                                Stroke::new(1.0, BORDER_SUBTLE),
-                                            );
-
-                                            // Eye hit zone
-                                            let eye_zone = Rect::from_min_size(
-                                                row_rect.min + Vec2::new(6.0, 4.0),
-                                                Vec2::splat(20.0),
-                                            );
-                                            let eye_icon = if layer.visible {
-                                                IconKind::EyeOpen
-                                            } else {
-                                                IconKind::EyeClosed
-                                            };
-                                            paint_icon(
-                                                painter,
-                                                eye_zone.shrink(2.0),
-                                                eye_icon,
-                                                TEXT_PRIMARY,
-                                            );
-
-                                            // Mini layer thumbnail
-                                            let thumb = Rect::from_min_size(
-                                                Pos2::new(
-                                                    eye_zone.right() + 6.0,
-                                                    row_rect.top() + 5.0,
-                                                ),
-                                                Vec2::splat(18.0),
-                                            );
-                                            painter.rect_filled(thumb, 1.0, Color32::WHITE);
-                                            painter.rect_stroke(
-                                                thumb,
-                                                1.0,
-                                                Stroke::new(1.0, BORDER_SUBTLE),
-                                                egui::StrokeKind::Outside,
-                                            );
-
-                                            painter.text(
-                                                Pos2::new(thumb.right() + 8.0, row_rect.center().y),
-                                                egui::Align2::LEFT_CENTER,
-                                                &layer.name,
-                                                egui::FontId::proportional(12.0),
-                                                TEXT_PRIMARY,
-                                            );
-                                            painter.text(
-                                                Pos2::new(
-                                                    row_rect.right() - 8.0,
-                                                    row_rect.center().y,
-                                                ),
-                                                egui::Align2::RIGHT_CENTER,
-                                                format!(
-                                                    "{}%",
-                                                    (layer.opacity * 100.0).round() as u32
-                                                ),
-                                                egui::FontId::monospace(11.0),
-                                                TEXT_MUTED,
-                                            );
-
-                                            if row_resp.clicked() {
-                                                if row_resp.interact_pointer_pos().is_some_and(
-                                                    |p| eye_zone.expand(3.0).contains(p),
-                                                ) {
-                                                    layer.visible = !layer.visible;
-                                                    toggled_vis = true;
-                                                } else {
-                                                    new_active = Some(idx);
-                                                }
-                                            }
-                                        }
-                                    });
-                            });
-
-                        if let Some(idx) = new_active {
-                            self.project.active_layer = idx;
-                            self.invalidate_full_canvas();
-                        } else if toggled_vis {
-                            self.invalidate_full_canvas();
-                        }
-
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            let layer_prefix = self.t(TextKey::LayerDefaultName);
-                            if icon_button(
-                                ui,
-                                IconKind::Plus,
-                                24.0,
-                                false,
-                                true,
-                                self.t(TextKey::AddLayer),
-                            )
-                            .clicked()
-                            {
-                                self.project.add_layer(layer_prefix);
-                                self.invalidate_full_canvas();
-                            }
-                            if icon_button(
-                                ui,
-                                IconKind::Duplicate,
-                                24.0,
-                                false,
-                                true,
-                                self.t(TextKey::DuplicateLayer),
-                            )
-                            .clicked()
-                            {
-                                self.project.duplicate_active_layer();
-                                self.invalidate_full_canvas();
-                            }
-                            if icon_button(
-                                ui,
-                                IconKind::ArrowUp,
-                                24.0,
-                                false,
-                                self.project.active_layer + 1 < layer_count,
-                                self.t(TextKey::MoveLayerUp),
-                            )
-                            .clicked()
-                                && self.project.move_active_layer_up()
-                            {
-                                self.invalidate_full_canvas();
-                            }
-                            if icon_button(
-                                ui,
-                                IconKind::ArrowDown,
-                                24.0,
-                                false,
-                                self.project.active_layer > 0,
-                                self.t(TextKey::MoveLayerDown),
-                            )
-                            .clicked()
-                                && self.project.move_active_layer_down()
-                            {
-                                self.invalidate_full_canvas();
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if icon_button(
-                                        ui,
-                                        IconKind::Trash,
-                                        24.0,
-                                        false,
-                                        layer_count > 1,
-                                        self.t(TextKey::DeleteLayer),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.project.delete_active_layer();
-                                        self.invalidate_full_canvas();
-                                    }
-                                },
-                            );
-                        });
-                    });
-
-                // 3. Visual Brush Presets
-                docker_header(ui, self.t(TextKey::BrushPresets));
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        let presets = [
-                            (BrushPreset::Pencil, TextKey::PresetPencil),
-                            (BrushPreset::InkPen, TextKey::PresetInk),
-                            (BrushPreset::SoftAirbrush, TextKey::PresetSoft),
-                            (BrushPreset::Marker, TextKey::PresetMarker),
-                        ];
-                        let card_w = ((ui.available_width() - 6.0) * 0.5).max(80.0);
-                        egui::Grid::new("brush_presets_grid")
-                            .num_columns(2)
-                            .spacing([6.0, 6.0])
-                            .show(ui, |ui| {
-                                for (idx, (preset, label_key)) in presets.iter().enumerate() {
-                                    let selected = self.active_preset == Some(*preset)
-                                        && self.tool == ActiveTool::Brush;
-                                    if paint_preset_tile(
-                                        ui,
-                                        *preset,
-                                        self.t(*label_key),
-                                        card_w,
-                                        selected,
-                                    )
-                                    .clicked()
-                                    {
-                                        preset.apply(&mut self.brush);
-                                        self.brush.color = self.fg_color;
-                                        self.active_preset = Some(*preset);
-                                        self.select_tool(ActiveTool::Brush);
-                                    }
-                                    if idx % 2 == 1 {
-                                        ui.end_row();
-                                    }
-                                }
-                            });
-                    });
-            });
-    }
-
-    fn render_timeline_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("timeline_dock")
-            .default_size(112.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .inner_margin(egui::Margin::same(0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
-            )
-            .show(ui, |ui| {
-                // Header / transport bar
-                egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .inner_margin(egui::Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(self.t(TextKey::Timeline))
-                                    .size(11.5)
-                                    .color(TEXT_MUTED),
-                            );
-                            ui.separator();
-
-                            if icon_button(
-                                ui,
-                                IconKind::PrevFrame,
-                                22.0,
-                                false,
-                                true,
-                                self.t(TextKey::PrevFrame),
-                            )
-                            .clicked()
-                            {
-                                self.is_playing = false;
-                                self.project.step_prev_frame();
-                                self.invalidate_full_canvas();
-                            }
-
-                            let play_icon = if self.is_playing {
-                                IconKind::Pause
-                            } else {
-                                IconKind::Play
-                            };
-                            let play_tip = if self.is_playing {
-                                self.t(TextKey::Pause)
-                            } else {
-                                self.t(TextKey::Play)
-                            };
-                            if icon_button(ui, play_icon, 22.0, self.is_playing, true, play_tip)
-                                .clicked()
-                            {
-                                self.is_playing = !self.is_playing;
-                                self.is_drawing = false;
-                                self.stroke_p0 = None;
-                                self.stroke_p1 = None;
-                                self.playback_accumulator = 0.0;
-                                self.invalidate_full_canvas();
-                            }
-
-                            if icon_button(
-                                ui,
-                                IconKind::NextFrame,
-                                22.0,
-                                false,
-                                true,
-                                self.t(TextKey::NextFrame),
-                            )
-                            .clicked()
-                            {
-                                self.is_playing = false;
-                                self.project.step_next_frame();
-                                self.invalidate_full_canvas();
-                            }
-
-                            ui.separator();
-                            let fps_txt = format!("{:.0}", self.project.fps);
-                            scrub_bar(
-                                ui,
-                                Vec2::new(92.0, 22.0),
-                                self.t(TextKey::Fps),
-                                &fps_txt,
-                                &mut self.project.fps,
-                                1.0..=60.0,
-                            );
-
-                            let hold_label = self.t(TextKey::Hold);
-                            let active_frame = &mut self.project.frames[self.project.active_frame];
-                            let hold_txt = format!("{}x", active_frame.duration_frames);
-                            int_scrub_bar(
-                                ui,
-                                Vec2::new(96.0, 22.0),
-                                hold_label,
-                                &hold_txt,
-                                &mut active_frame.duration_frames,
-                                1..=24,
-                            );
-
-                            ui.separator();
-                            if ui
-                                .add(
-                                    egui::Button::new(self.t(TextKey::AddFrame))
-                                        .min_size(Vec2::new(0.0, 22.0)),
-                                )
-                                .clicked()
-                            {
-                                self.is_playing = false;
-                                self.project.add_frame_after_active();
-                                self.invalidate_full_canvas();
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(self.t(TextKey::DuplicateFrame))
-                                        .min_size(Vec2::new(0.0, 22.0)),
-                                )
-                                .clicked()
-                            {
-                                self.is_playing = false;
-                                self.project.duplicate_active_frame();
-                                self.invalidate_full_canvas();
-                            }
-                            let can_delete = self.project.frames.len() > 1;
-                            if ui
-                                .add_enabled(
-                                    can_delete,
-                                    egui::Button::new(self.t(TextKey::DeleteFrame))
-                                        .min_size(Vec2::new(0.0, 22.0)),
-                                )
-                                .clicked()
-                            {
-                                self.is_playing = false;
-                                self.project.delete_active_frame();
-                                self.invalidate_full_canvas();
-                            }
-                        });
-                    });
-
-                // Dope-sheet timeline ruler + frame grid
-                egui::Frame::NONE
-                    .fill(BG_PANEL_DARK)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::horizontal()
-                            .id_salt("timeline_grid_scroll")
-                            .show(ui, |ui| {
-                                let cell_unit_w = 34.0;
-                                let total_ticks: u32 = self
-                                    .project
-                                    .frames
-                                    .iter()
-                                    .map(|f| f.duration_frames.max(1))
-                                    .sum();
-                                let display_cols = total_ticks.max(24);
-                                let total_w =
-                                    (display_cols as f32 * cell_unit_w).max(ui.available_width());
-                                let grid_h = 60.0;
-                                let (grid_rect, resp) = ui.allocate_exact_size(
-                                    Vec2::new(total_w, grid_h),
-                                    Sense::click(),
-                                );
-
-                                let painter = ui.painter();
-                                let ruler_h = 20.0;
-                                let ruler_rect = Rect::from_min_size(
-                                    grid_rect.min,
-                                    Vec2::new(grid_rect.width(), ruler_h),
-                                );
-                                painter.rect_filled(ruler_rect, 0.0, BG_PANEL);
-                                painter.line_segment(
-                                    [
-                                        Pos2::new(ruler_rect.left(), ruler_rect.bottom()),
-                                        Pos2::new(ruler_rect.right(), ruler_rect.bottom()),
-                                    ],
-                                    Stroke::new(1.0, BORDER_SUBTLE),
-                                );
-
-                                // Tick ruler marks
-                                for tick in 0..display_cols {
-                                    let x = grid_rect.left() + tick as f32 * cell_unit_w;
-                                    painter.line_segment(
-                                        [
-                                            Pos2::new(x, grid_rect.top()),
-                                            Pos2::new(x, grid_rect.bottom()),
-                                        ],
-                                        Stroke::new(1.0, Color32::from_rgb(42, 46, 54)),
-                                    );
-                                    painter.text(
-                                        Pos2::new(x + cell_unit_w * 0.5, ruler_rect.center().y),
-                                        egui::Align2::CENTER_CENTER,
-                                        format!("{}", tick + 1),
-                                        egui::FontId::monospace(10.0),
-                                        TEXT_MUTED,
-                                    );
-                                }
-
-                                // Draw frame exposure blocks along the track
-                                let track_top = ruler_rect.bottom() + 4.0;
-                                let track_h = 32.0;
-                                let mut cursor_tick: u32 = 0;
-                                let mut clicked_frame = None;
-
-                                for (idx, frame) in self.project.frames.iter().enumerate() {
-                                    let hold = frame.duration_frames.max(1);
-                                    let x = grid_rect.left() + cursor_tick as f32 * cell_unit_w;
-                                    let w = hold as f32 * cell_unit_w - 2.0;
-                                    let cell_rect = Rect::from_min_size(
-                                        Pos2::new(x + 1.0, track_top),
-                                        Vec2::new(w.max(20.0), track_h),
-                                    );
-                                    let selected = idx == self.project.active_frame;
-                                    let has_ink = frame.layers.iter().any(|l| {
-                                        l.buffer
-                                            .as_bytes()
-                                            .iter()
-                                            .skip(3)
-                                            .step_by(4)
-                                            .any(|&a| a > 0)
-                                    });
-
-                                    let fill = if selected {
-                                        ACCENT_ROW
-                                    } else if has_ink {
-                                        BG_WIDGET
-                                    } else {
-                                        Color32::from_rgb(33, 36, 42)
-                                    };
-                                    let border = if selected {
-                                        Stroke::new(1.2, ACCENT_BLUE)
-                                    } else {
-                                        Stroke::new(1.0, BORDER_SUBTLE)
-                                    };
-                                    painter.rect(
-                                        cell_rect,
-                                        2.0,
-                                        fill,
-                                        border,
-                                        egui::StrokeKind::Inside,
-                                    );
-
-                                    // Playhead marker in ruler above active frame
-                                    if selected {
-                                        let head_rect = Rect::from_min_size(
-                                            Pos2::new(x + 1.0, grid_rect.top() + 1.0),
-                                            Vec2::new(cell_unit_w - 2.0, ruler_h - 2.0),
-                                        );
-                                        painter.rect_filled(head_rect, 1.0, ACCENT_BLUE);
-                                        painter.text(
-                                            head_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            format!("{}", cursor_tick + 1),
-                                            egui::FontId::monospace(10.0),
-                                            Color32::from_rgb(16, 20, 24),
-                                        );
-                                    }
-
-                                    // Keyframe dot
-                                    let dot_center = Pos2::new(
-                                        cell_rect.left() + cell_unit_w * 0.5 - 1.0,
-                                        cell_rect.center().y,
-                                    );
-                                    if has_ink {
-                                        painter.circle_filled(
-                                            dot_center,
-                                            4.2,
-                                            if selected { ACCENT_BLUE } else { TEXT_PRIMARY },
-                                        );
-                                    } else {
-                                        painter.circle_stroke(
-                                            dot_center,
-                                            3.8,
-                                            Stroke::new(1.2, TEXT_MUTED),
-                                        );
-                                    }
-
-                                    if hold > 1 {
-                                        painter.text(
-                                            Pos2::new(
-                                                cell_rect.right() - 6.0,
-                                                cell_rect.center().y,
-                                            ),
-                                            egui::Align2::RIGHT_CENTER,
-                                            format!("×{hold}"),
-                                            egui::FontId::monospace(10.0),
-                                            TEXT_MUTED,
-                                        );
-                                    }
-
-                                    if resp.clicked()
-                                        && let Some(pos) = resp.interact_pointer_pos()
-                                        && cell_rect
-                                            .contains(Pos2::new(pos.x, cell_rect.center().y))
-                                    {
-                                        clicked_frame = Some(idx);
-                                    }
-
-                                    cursor_tick += hold;
-                                }
-
-                                if let Some(idx) = clicked_frame {
-                                    self.is_playing = false;
-                                    self.project.active_frame = idx;
-                                    self.project.active_layer = self
-                                        .project
-                                        .active_layer
-                                        .min(self.project.frames[idx].layers.len() - 1);
-                                    self.invalidate_full_canvas();
-                                }
-                            });
-                    });
-            });
-    }
-
     fn render_status_bar(&self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status_bar")
             .default_size(22.0)
@@ -1205,6 +946,9 @@ impl LelesketchApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let tool_name = match self.tool {
+                        ActiveTool::MoveTransform => self.t(TextKey::MoveTransform),
+                        ActiveTool::RectSelect => self.t(TextKey::RectSelect),
+                        ActiveTool::LassoSelect => self.t(TextKey::LassoSelect),
                         ActiveTool::Brush => self.t(TextKey::Brush),
                         ActiveTool::Eraser => self.t(TextKey::Eraser),
                         ActiveTool::Bucket => self.t(TextKey::Bucket),
@@ -1235,7 +979,7 @@ impl LelesketchApp {
                             "{} {} / {}",
                             self.t(TextKey::FrameLabel),
                             self.project.active_frame + 1,
-                            self.project.frames.len()
+                            self.project.frame_count()
                         ))
                         .size(11.0)
                         .color(TEXT_MUTED),
@@ -1286,7 +1030,13 @@ impl LelesketchApp {
                 let canvas_rect =
                     Rect::from_center_size(viewport_rect.center() + self.pan, draw_size);
 
-                // Subtle drop shadow under paper
+                let to_screen = |cp: Pos2| -> Pos2 {
+                    Pos2::new(
+                        canvas_rect.min.x + cp.x * scale,
+                        canvas_rect.min.y + cp.y * scale,
+                    )
+                };
+
                 ui.painter().rect_filled(
                     canvas_rect.translate(Vec2::new(0.0, 3.0)),
                     0.0,
@@ -1313,13 +1063,71 @@ impl LelesketchApp {
                     self.handle_canvas_tool_input(ui, &response, canvas_rect, scale);
                 }
 
+                // Active selection overlay
+                if !self.selection_outline.is_empty() {
+                    let screen_pts: Vec<Pos2> = self
+                        .selection_outline
+                        .iter()
+                        .map(|&p| to_screen(p))
+                        .collect();
+                    ui.painter().add(egui::Shape::closed_line(
+                        screen_pts.clone(),
+                        Stroke::new(2.0, Color32::from_rgb(20, 24, 30)),
+                    ));
+                    ui.painter().add(egui::Shape::closed_line(
+                        screen_pts,
+                        Stroke::new(1.2, ACCENT_BLUE),
+                    ));
+                }
+
+                // Live marquee / lasso preview while dragging
+                if let (Some(a), Some(b)) = (self.rect_select_anchor, self.rect_select_current) {
+                    let r = Rect::from_two_pos(to_screen(a), to_screen(b));
+                    ui.painter().rect_stroke(
+                        r,
+                        0.0,
+                        Stroke::new(1.2, ACCENT_BLUE),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if self.lasso_points.len() >= 2 {
+                    let pts: Vec<Pos2> = self.lasso_points.iter().map(|&p| to_screen(p)).collect();
+                    ui.painter()
+                        .add(egui::Shape::line(pts, Stroke::new(1.4, ACCENT_BLUE)));
+                }
+
+                // Floating transform bounding box + handles
+                if let Some(xform) = &self.floating_transform {
+                    let corners = xform.corners().map(|(x, y)| to_screen(Pos2::new(x, y)));
+                    ui.painter().add(egui::Shape::closed_line(
+                        corners.to_vec(),
+                        Stroke::new(1.2, ACCENT_BLUE),
+                    ));
+                    let top_mid = corners[0].lerp(corners[1], 0.5);
+                    let (cx, cy) = xform.center();
+                    let center_screen = to_screen(Pos2::new(cx, cy));
+                    let up_dir = (top_mid - center_screen).normalized();
+                    let rot_knob = top_mid + up_dir * 20.0;
+                    ui.painter()
+                        .line_segment([top_mid, rot_knob], Stroke::new(1.2, ACCENT_BLUE));
+                    ui.painter().circle(
+                        rot_knob,
+                        4.5,
+                        Color32::WHITE,
+                        Stroke::new(1.2, ACCENT_BLUE),
+                    );
+                    for c in corners {
+                        ui.painter().rect(
+                            Rect::from_center_size(c, Vec2::splat(7.0)),
+                            1.0,
+                            Color32::WHITE,
+                            Stroke::new(1.2, ACCENT_BLUE),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                }
+
                 if let (Some(a), Some(b)) = (self.ruler_anchor, self.ruler_current) {
-                    let to_screen = |cp: Pos2| -> Pos2 {
-                        Pos2::new(
-                            canvas_rect.min.x + cp.x * scale,
-                            canvas_rect.min.y + cp.y * scale,
-                        )
-                    };
                     ui.painter()
                         .line_segment([to_screen(a), to_screen(b)], Stroke::new(1.5, ACCENT_BLUE));
                 }
@@ -1357,6 +1165,12 @@ impl LelesketchApp {
             Pos2::new(
                 (screen_pos.x - canvas_rect.min.x) / scale,
                 (screen_pos.y - canvas_rect.min.y) / scale,
+            )
+        };
+        let to_screen = |cp: Pos2| -> Pos2 {
+            Pos2::new(
+                canvas_rect.min.x + cp.x * scale,
+                canvas_rect.min.y + cp.y * scale,
             )
         };
 
@@ -1400,18 +1214,164 @@ impl LelesketchApp {
                 .is_some_and(|p| canvas_rect.contains(p));
 
         match self.tool {
+            ActiveTool::MoveTransform => {
+                if self.floating_transform.is_none() && pressed_inside {
+                    self.begin_floating_transform();
+                }
+                if let Some(xform) = &mut self.floating_transform {
+                    if self.transform_drag.is_none()
+                        && pressed_inside
+                        && let Some(sp) = response.interact_pointer_pos()
+                    {
+                        let corners = xform.corners().map(|(x, y)| to_screen(Pos2::new(x, y)));
+                        let top_mid = corners[0].lerp(corners[1], 0.5);
+                        let (cx, cy) = xform.center();
+                        let center_s = to_screen(Pos2::new(cx, cy));
+                        let rot_knob = top_mid + (top_mid - center_s).normalized() * 20.0;
+
+                        let mode = if sp.distance(rot_knob) <= 12.0 {
+                            TransformDragMode::Rotate
+                        } else if let Some((c_idx, _)) = corners
+                            .iter()
+                            .enumerate()
+                            .find(|(_, c)| sp.distance(**c) <= 10.0)
+                        {
+                            TransformDragMode::ScaleCorner(c_idx)
+                        } else {
+                            TransformDragMode::Move
+                        };
+                        self.transform_drag = Some((mode, to_canvas(sp)));
+                    }
+
+                    if let Some((mode, prev_cp)) = self.transform_drag
+                        && let Some(sp) = samples.last().copied()
+                    {
+                        let cur_cp = to_canvas(sp);
+                        match mode {
+                            TransformDragMode::Move => {
+                                let delta = cur_cp - prev_cp;
+                                xform.translate_x += delta.x;
+                                xform.translate_y += delta.y;
+                            }
+                            TransformDragMode::Rotate => {
+                                let (cx, cy) = xform.center();
+                                let a0 = (prev_cp.y - cy).atan2(prev_cp.x - cx);
+                                let a1 = (cur_cp.y - cy).atan2(cur_cp.x - cx);
+                                xform.rotation_rad += a1 - a0;
+                            }
+                            TransformDragMode::ScaleCorner(_) => {
+                                let (cx, cy) = xform.center();
+                                let d0 = ((prev_cp.x - cx).powi(2) + (prev_cp.y - cy).powi(2))
+                                    .sqrt()
+                                    .max(4.0);
+                                let d1 = ((cur_cp.x - cx).powi(2) + (cur_cp.y - cy).powi(2))
+                                    .sqrt()
+                                    .max(4.0);
+                                let ratio = (d1 / d0).clamp(0.5, 2.0);
+                                xform.scale_x = (xform.scale_x * ratio).clamp(0.08, 8.0);
+                                xform.scale_y = (xform.scale_y * ratio).clamp(0.08, 8.0);
+                            }
+                        }
+                        self.transform_drag = Some((mode, cur_cp));
+                    }
+                    if released || !primary_down {
+                        self.transform_drag = None;
+                    }
+                }
+            }
+            ActiveTool::RectSelect => {
+                if self.rect_select_anchor.is_none()
+                    && pressed_inside
+                    && let Some(sp) = response.interact_pointer_pos()
+                {
+                    let cp = to_canvas(sp);
+                    self.rect_select_anchor = Some(cp);
+                    self.rect_select_current = Some(cp);
+                }
+                if self.rect_select_anchor.is_some()
+                    && let Some(sp) = samples.last().copied()
+                {
+                    self.rect_select_current = Some(to_canvas(sp));
+                }
+                if (released || !primary_down)
+                    && let (Some(a), Some(b)) = (
+                        self.rect_select_anchor.take(),
+                        self.rect_select_current.take(),
+                    )
+                {
+                    let sel = SelectionMask::from_rect(
+                        a.x.round() as i32,
+                        a.y.round() as i32,
+                        b.x.round() as i32,
+                        b.y.round() as i32,
+                        self.project.width,
+                        self.project.height,
+                    );
+                    if let Some(s) = &sel {
+                        let x0 = s.bounds.x as f32;
+                        let y0 = s.bounds.y as f32;
+                        let x1 = (s.bounds.x + s.bounds.width) as f32;
+                        let y1 = (s.bounds.y + s.bounds.height) as f32;
+                        self.selection_outline = vec![
+                            Pos2::new(x0, y0),
+                            Pos2::new(x1, y0),
+                            Pos2::new(x1, y1),
+                            Pos2::new(x0, y1),
+                        ];
+                    } else {
+                        self.selection_outline.clear();
+                    }
+                    self.selection = sel;
+                }
+            }
+            ActiveTool::LassoSelect => {
+                if self.lasso_points.is_empty()
+                    && pressed_inside
+                    && let Some(sp) = response.interact_pointer_pos()
+                {
+                    self.lasso_points.push(to_canvas(sp));
+                }
+                if !self.lasso_points.is_empty() {
+                    for sp in samples {
+                        let cp = to_canvas(sp);
+                        if self
+                            .lasso_points
+                            .last()
+                            .is_none_or(|last| last.distance(cp) >= 2.0)
+                        {
+                            self.lasso_points.push(cp);
+                        }
+                    }
+                }
+                if (released || !primary_down) && !self.lasso_points.is_empty() {
+                    let pts: Vec<(f32, f32)> =
+                        self.lasso_points.iter().map(|p| (p.x, p.y)).collect();
+                    let sel =
+                        SelectionMask::from_polygon(&pts, self.project.width, self.project.height);
+                    if sel.is_some() {
+                        self.selection_outline = std::mem::take(&mut self.lasso_points);
+                    } else {
+                        self.lasso_points.clear();
+                        self.selection_outline.clear();
+                    }
+                    self.selection = sel;
+                }
+            }
             ActiveTool::Brush | ActiveTool::Eraser => {
                 if !self.is_drawing && pressed_inside {
-                    if let Some(layer) = self.project.active_layer_ref() {
+                    let before_buf = self.project.active_cel_ref().cloned().unwrap_or_else(|| {
+                        CanvasBuffer::new(self.project.width, self.project.height)
+                    });
+                    if let Some((layer_id, _)) = self.project.ensure_active_cel_mut() {
                         self.active_stroke = Some(StrokeRecorder::begin(
+                            layer_id,
                             self.project.active_frame,
-                            self.project.active_layer,
-                            &layer.buffer,
+                            &before_buf,
                         ));
+                        self.is_drawing = true;
+                        self.stroke_p0 = None;
+                        self.stroke_p1 = None;
                     }
-                    self.is_drawing = true;
-                    self.stroke_p0 = None;
-                    self.stroke_p1 = None;
                 }
 
                 if self.is_drawing {
@@ -1425,6 +1385,7 @@ impl LelesketchApp {
                                     p2.x,
                                     p2.y,
                                     &self.brush,
+                                    self.selection.as_ref(),
                                 );
                                 self.record_dirty(dirty);
                                 self.stroke_p0 = Some(p2);
@@ -1437,6 +1398,7 @@ impl LelesketchApp {
                                     mid.x,
                                     mid.y,
                                     &self.brush,
+                                    self.selection.as_ref(),
                                 );
                                 self.record_dirty(dirty);
                                 self.stroke_p1 = Some(p2);
@@ -1447,7 +1409,6 @@ impl LelesketchApp {
                                 }
                                 let a = p0.lerp(p1, 0.5);
                                 let b = p1.lerp(p2, 0.5);
-                                // Quadratic midpoint Bezier smoothing through (a -> p1 -> b)
                                 const SUBSTEPS: usize = 4;
                                 let mut prev = a;
                                 for step in 1..=SUBSTEPS {
@@ -1463,6 +1424,7 @@ impl LelesketchApp {
                                         pt.x,
                                         pt.y,
                                         &self.brush,
+                                        self.selection.as_ref(),
                                     );
                                     self.record_dirty(dirty);
                                     prev = pt;
@@ -1495,23 +1457,29 @@ impl LelesketchApp {
                 if (released || !primary_down)
                     && let (Some(a), Some(b)) =
                         (self.ruler_anchor.take(), self.ruler_current.take())
-                    && let Some(layer) = self.project.active_layer_ref()
                 {
-                    let mut rec = StrokeRecorder::begin(
-                        self.project.active_frame,
-                        self.project.active_layer,
-                        &layer.buffer,
-                    );
-                    let dirty = self
-                        .project
-                        .draw_stroke_segment(a.x, a.y, b.x, b.y, &self.brush);
-                    rec.record_dirty(dirty);
-                    if let Some(layer_after) = self.project.active_layer_ref()
-                        && let Some(delta) = rec.finish(&layer_after.buffer)
-                    {
-                        self.history.push(delta);
+                    let before_buf = self.project.active_cel_ref().cloned().unwrap_or_else(|| {
+                        CanvasBuffer::new(self.project.width, self.project.height)
+                    });
+                    if let Some((layer_id, _)) = self.project.ensure_active_cel_mut() {
+                        let mut rec =
+                            StrokeRecorder::begin(layer_id, self.project.active_frame, &before_buf);
+                        let dirty = self.project.draw_stroke_segment(
+                            a.x,
+                            a.y,
+                            b.x,
+                            b.y,
+                            &self.brush,
+                            self.selection.as_ref(),
+                        );
+                        rec.record_dirty(dirty);
+                        if let Some(cel_after) = self.project.active_cel_ref()
+                            && let Some(delta) = rec.finish(cel_after)
+                        {
+                            self.history.push(delta);
+                        }
+                        self.record_dirty(dirty);
                     }
-                    self.record_dirty(dirty);
                 }
             }
             ActiveTool::Bucket => {
@@ -1522,11 +1490,12 @@ impl LelesketchApp {
                     let cp = to_canvas(pos);
                     let px = (cp.x.floor() as i32).clamp(0, self.project.width as i32 - 1) as u32;
                     let py = (cp.y.floor() as i32).clamp(0, self.project.height as i32 - 1) as u32;
-                    if let Some(delta) = self.project.flood_fill_active_layer(
+                    if let Some(delta) = self.project.flood_fill_active_cel(
                         px,
                         py,
                         self.fg_color,
                         self.bucket_tolerance,
+                        self.selection.as_ref(),
                     ) {
                         self.record_dirty(Some(delta.rect));
                         self.history.push(delta);
@@ -1552,71 +1521,6 @@ impl LelesketchApp {
     }
 }
 
-fn paint_preset_tile(
-    ui: &mut egui::Ui,
-    preset: BrushPreset,
-    label: &str,
-    width: f32,
-    selected: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 46.0), Sense::click());
-    let bg = if selected {
-        ACCENT_ROW
-    } else if response.hovered() {
-        BG_WIDGET_HOVER
-    } else {
-        BG_WIDGET
-    };
-    let border = if selected { ACCENT_BLUE } else { BORDER_SUBTLE };
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        2.0,
-        bg,
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-
-    // Stroke preview strip at top of card
-    let preview_rect = Rect::from_min_size(
-        rect.min + Vec2::new(4.0, 4.0),
-        Vec2::new(rect.width() - 8.0, 22.0),
-    );
-    painter.rect_filled(preview_rect, 1.0, Color32::from_rgb(232, 234, 238));
-    let (stroke_w, alpha) = match preset {
-        BrushPreset::Pencil => (1.5, 200),
-        BrushPreset::InkPen => (2.6, 255),
-        BrushPreset::SoftAirbrush => (7.0, 85),
-        BrushPreset::Marker => (5.2, 165),
-    };
-    let pts: Vec<Pos2> = (0..=14)
-        .map(|i| {
-            let t = i as f32 / 14.0;
-            let x = preview_rect.left() + 8.0 + t * (preview_rect.width() - 16.0);
-            let y = preview_rect.center().y - (t * std::f32::consts::TAU).sin() * 5.0;
-            Pos2::new(x, y)
-        })
-        .collect();
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new(stroke_w, Color32::from_rgba_unmultiplied(28, 30, 36, alpha)),
-    ));
-
-    painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 10.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(11.0),
-        if selected {
-            Color32::WHITE
-        } else {
-            TEXT_PRIMARY
-        },
-    );
-
-    response
-}
-
 impl eframe::App for LelesketchApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1631,7 +1535,7 @@ impl eframe::App for LelesketchApp {
         self.render_right_dock(ui);
         self.render_canvas_viewport(ui);
 
-        if self.pending_dirty.is_some() {
+        if self.pending_dirty.is_some() || self.floating_transform.is_some() {
             self.sync_texture(&ctx);
         }
     }

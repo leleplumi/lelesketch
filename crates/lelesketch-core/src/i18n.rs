@@ -1,5 +1,7 @@
 //! Runtime localization catalog supporting English (`en`) and Portuguese (`pt-BR`).
 
+use crate::canvas::BlendMode;
+
 /// Supported UI languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Language {
@@ -24,6 +26,23 @@ impl Language {
         match self {
             Self::En => Self::PtBr,
             Self::PtBr => Self::En,
+        }
+    }
+
+    /// Localized name for a [`BlendMode`].
+    #[must_use]
+    pub const fn blend_mode(self, mode: BlendMode) -> &'static str {
+        match (self, mode) {
+            (Self::En, BlendMode::Normal) => "Normal",
+            (Self::PtBr, BlendMode::Normal) => "Normal",
+            (Self::En, BlendMode::Multiply) => "Multiply",
+            (Self::PtBr, BlendMode::Multiply) => "Multiplicar",
+            (Self::En, BlendMode::Screen) => "Screen",
+            (Self::PtBr, BlendMode::Screen) => "Tela",
+            (Self::En, BlendMode::Overlay) => "Overlay",
+            (Self::PtBr, BlendMode::Overlay) => "Sobrepor",
+            (Self::En, BlendMode::Add) => "Add",
+            (Self::PtBr, BlendMode::Add) => "Adicionar",
         }
     }
 
@@ -64,8 +83,14 @@ impl Language {
             (Self::En, TextKey::Redo) => "Redo",
             (Self::PtBr, TextKey::Redo) => "Refazer",
 
-            (Self::En, TextKey::Tools) => "Tools",
-            (Self::PtBr, TextKey::Tools) => "Ferramentas",
+            (Self::En, TextKey::MoveTransform) => "Move / Transform",
+            (Self::PtBr, TextKey::MoveTransform) => "Mover / Transformar",
+
+            (Self::En, TextKey::RectSelect) => "Rect Select",
+            (Self::PtBr, TextKey::RectSelect) => "Seleção Retangular",
+
+            (Self::En, TextKey::LassoSelect) => "Lasso Select",
+            (Self::PtBr, TextKey::LassoSelect) => "Laço Livre",
 
             (Self::En, TextKey::Brush) => "Brush",
             (Self::PtBr, TextKey::Brush) => "Pincel",
@@ -100,8 +125,23 @@ impl Language {
             (Self::En, TextKey::Layers) => "Layers",
             (Self::PtBr, TextKey::Layers) => "Camadas",
 
-            (Self::En, TextKey::LayerOpacity) => "Layer Opacity",
-            (Self::PtBr, TextKey::LayerOpacity) => "Opacidade da Camada",
+            (Self::En, TextKey::BlendModeLabel) => "Blend",
+            (Self::PtBr, TextKey::BlendModeLabel) => "Mesclagem",
+
+            (Self::En, TextKey::AlphaLock) => "Alpha Lock",
+            (Self::PtBr, TextKey::AlphaLock) => "Travar Alfa",
+
+            (Self::En, TextKey::LockLayer) => "Lock Layer",
+            (Self::PtBr, TextKey::LockLayer) => "Bloquear Camada",
+
+            (Self::En, TextKey::MergeDown) => "Merge Down",
+            (Self::PtBr, TextKey::MergeDown) => "Mesclar Abaixo",
+
+            (Self::En, TextKey::FlipHorizontal) => "Flip H",
+            (Self::PtBr, TextKey::FlipHorizontal) => "Espelhar H",
+
+            (Self::En, TextKey::FlipVertical) => "Flip V",
+            (Self::PtBr, TextKey::FlipVertical) => "Espelhar V",
 
             (Self::En, TextKey::AddLayer) => "New Layer",
             (Self::PtBr, TextKey::AddLayer) => "Nova Camada",
@@ -133,8 +173,8 @@ impl Language {
             (Self::En, TextKey::PresetMarker) => "Marker",
             (Self::PtBr, TextKey::PresetMarker) => "Marcador",
 
-            (Self::En, TextKey::ClearLayer) => "Clear Layer",
-            (Self::PtBr, TextKey::ClearLayer) => "Limpar Camada",
+            (Self::En, TextKey::ClearLayer) => "Clear Cel",
+            (Self::PtBr, TextKey::ClearLayer) => "Limpar Quadro",
 
             (Self::En, TextKey::Timeline) => "Animation Timeline",
             (Self::PtBr, TextKey::Timeline) => "Linha do Tempo",
@@ -148,6 +188,9 @@ impl Language {
             (Self::En, TextKey::DeleteFrame) => "Delete",
             (Self::PtBr, TextKey::DeleteFrame) => "Excluir",
 
+            (Self::En, TextKey::NewKeyframe) => "+ Keyframe",
+            (Self::PtBr, TextKey::NewKeyframe) => "+ Chave",
+
             (Self::En, TextKey::FrameLabel) => "Frame",
             (Self::PtBr, TextKey::FrameLabel) => "Quadro",
 
@@ -159,6 +202,24 @@ impl Language {
 
             (Self::En, TextKey::SwapColors) => "Swap FG/BG",
             (Self::PtBr, TextKey::SwapColors) => "Trocar Cores",
+
+            (Self::En, TextKey::Apply) => "Apply",
+            (Self::PtBr, TextKey::Apply) => "Aplicar",
+
+            (Self::En, TextKey::Cancel) => "Cancel",
+            (Self::PtBr, TextKey::Cancel) => "Cancelar",
+
+            (Self::En, TextKey::Deselect) => "Deselect",
+            (Self::PtBr, TextKey::Deselect) => "Desmarcar",
+
+            (Self::En, TextKey::Copy) => "Copy",
+            (Self::PtBr, TextKey::Copy) => "Copiar",
+
+            (Self::En, TextKey::Cut) => "Cut",
+            (Self::PtBr, TextKey::Cut) => "Recortar",
+
+            (Self::En, TextKey::Paste) => "Paste",
+            (Self::PtBr, TextKey::Paste) => "Colar",
         }
     }
 }
@@ -177,7 +238,9 @@ pub enum TextKey {
     Language,
     Undo,
     Redo,
-    Tools,
+    MoveTransform,
+    RectSelect,
+    LassoSelect,
     Brush,
     Eraser,
     Bucket,
@@ -189,7 +252,12 @@ pub enum TextKey {
     Tolerance,
     ColorSelector,
     Layers,
-    LayerOpacity,
+    BlendModeLabel,
+    AlphaLock,
+    LockLayer,
+    MergeDown,
+    FlipHorizontal,
+    FlipVertical,
     AddLayer,
     DuplicateLayer,
     DeleteLayer,
@@ -205,10 +273,17 @@ pub enum TextKey {
     AddFrame,
     DuplicateFrame,
     DeleteFrame,
+    NewKeyframe,
     FrameLabel,
     ResetView,
     LayerDefaultName,
     SwapColors,
+    Apply,
+    Cancel,
+    Deselect,
+    Copy,
+    Cut,
+    Paste,
 }
 
 #[cfg(test)]
@@ -219,10 +294,8 @@ mod tests {
     fn translations_differ_for_localized_labels() {
         assert_eq!(Language::En.text(TextKey::Play), "Play");
         assert_eq!(Language::PtBr.text(TextKey::Play), "Reproduzir");
-        assert_eq!(Language::En.text(TextKey::OnionSkin), "Onion Skin");
-        assert_eq!(Language::PtBr.text(TextKey::OnionSkin), "Papel Cebola");
-        assert_eq!(Language::En.text(TextKey::Layers), "Layers");
-        assert_eq!(Language::PtBr.text(TextKey::Layers), "Camadas");
+        assert_eq!(Language::En.text(TextKey::AlphaLock), "Alpha Lock");
+        assert_eq!(Language::PtBr.text(TextKey::AlphaLock), "Travar Alfa");
     }
 
     #[test]

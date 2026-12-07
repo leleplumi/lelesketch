@@ -6,7 +6,7 @@
 
 ```text
 crates/
-├── lelesketch-core/   # Headless document, raster buffers, brush engine, timeline, i18n
+├── lelesketch-core/   # Headless document, timeline layer tracks, raster buffers, selection/transform, undo, i18n
 └── lelesketch-app/    # Desktop binary (`lelesketch`) built with eframe (egui + wgpu)
 ```
 
@@ -14,23 +14,21 @@ crates/
 
 Responsible for all pure-Rust, UI-independent state and operations:
 
-- **Document & Timeline:** Canvas dimensions, FPS, per-frame duration/hold counts, frame list, active frame/layer indices, and onion-skin configuration.
-- **Raster Frame & Layers:** RGBA8 pixel buffers (`CanvasBuffer`) with alpha compositing (`alpha_over`), region-scoped compositing (`composite_region_into`), brush dab stamping returning `DirtyRect`, and interpolated stroke segments.
+- **Timeline & Layer Tracks (`document.rs`):** Global `LayerTrack` list spanning all timeline frames (`frame_holds`), holding sparse `BTreeMap<usize, CanvasBuffer>` cels. Unkeyed frames resolve to the most recent prior cel (`<= frame_idx`), enabling static backgrounds and held exposures without cloning pixel buffers.
+- **Raster Engine (`canvas.rs`):** RGBA8 pixel buffers (`CanvasBuffer`), `BlendMode` (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`), `Alpha Lock` painting/filling, `flip_horizontal`/`flip_vertical`, bilinear sampling, region-scoped compositing, scanline flood fill, and dab/segment stamping returning `DirtyRect`.
+- **Selection & Transform (`selection.rs`):** `SelectionMask` (rectangular and scanline-rasterized polygon lasso) and non-destructive `FloatingTransform` (translate, scale, rotate, flip H/V) with preview rendering.
+- **History (`history.rs`):** Bounded `HistoryStack` storing compact `DirtyRect` `PixelDelta` entries keyed by `layer_id` and `frame_idx`.
 - **i18n (`i18n.rs`):** Typed translation keys (`TextKey`) with built-in `Language::En` and `Language::PtBr` catalogs for runtime switching without restarting.
 
 ### `lelesketch-app` (`lelesketch`)
 
 Responsible for presentation, low-latency pointer/stylus input, and GPU texture uploads:
 
-- Hosts the `eframe::App` loop backed by `wgpu`.
-- Maintains a cached background + onion-skin + inactive-layer buffer so live strokes only recomposite their `DirtyRect` and upload subregions via `TextureHandle::set_partial`.
-- Drains sub-frame `Event::PointerMoved` samples on primary press for smooth, low-latency strokes and renders a live brush-size cursor ring.
-- Renders the top bar (play/pause, FPS, onion skin, language switcher `EN` / `PT-BR`), tool controls, and bottom frame timeline.
+- `main.rs` — App shell, shortcuts, viewport zoom/pan, pointer stroke smoothing, selection/transform overlay handles, top bar, tool dock, status bar, and partial GPU texture upload (`set_partial`).
+- `panels.rs` — Right dockers (HSV triangle Color Selector, Layer Tracks with blend/alpha-lock/lock/rename/merge-down, visual Brush Presets) and multi-track Dope-Sheet Timeline.
+- `color_wheel.rs`, `icons.rs`, `theme.rs` — Rotating SV triangle hue wheel, vector painter icons, and flat Krita-inspired dark studio theme & scrub bars.
 
-## Planned Core Systems
+## Upcoming Phases
 
-1. **Layers & Blending:** Multi-layer stack per frame with visibility, opacity, blend modes, and image layer import.
-2. **Drawing Tools:** Flood-fill paint bucket, HSV color wheel, ruler/line guide, and stylus pressure curves.
-3. **Timeline & Audio Sync:** Per-frame hold/exposure timing and imported audio waveform scrubbing.
-4. **Dirty-Region / Sparse Tile Undo History:** Compact undo/redo deltas (inspired by PhotoCraft's sparse tiles).
-5. **Export Pipeline:** PNG sequence, animated GIF, WAV audio mix, and MP4 video rendering.
+- **Phase 2:** Live X/Y Symmetry mirror guides, Brush Smoothing stabilizer, Text tool (`T`), and toggleable Windows Ink (`WM_POINTER`) + Mouse Velocity pressure curves.
+- **Phase 3:** Native `.lele` project save/load, image layer import, audio track import with waveform & synced playback, and export to PNG sequence, GIF, WAV, and MP4 (FFmpeg).

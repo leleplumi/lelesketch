@@ -1,7 +1,10 @@
-//! Animation document, frame, layer, and onion-skin compositing model.
+//! Timeline layer tracks, cels, onion-skinning, and project state.
 
-use crate::canvas::{BrushSettings, CanvasBuffer, DirtyRect, Rgba};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::canvas::{BlendMode, BrushSettings, CanvasBuffer, DirtyRect, Rgba};
 use crate::history::PixelDelta;
+use crate::selection::SelectionMask;
 
 /// Onion-skinning configuration for previewing adjacent frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,55 +28,89 @@ impl Default for OnionSkinSettings {
     }
 }
 
-/// A single raster layer inside a frame.
+/// A persistent timeline layer track spanning all frames, holding sparse keyframe cels.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Layer {
+pub struct LayerTrack {
+    pub id: u64,
     pub name: String,
     pub visible: bool,
+    pub locked: bool,
+    pub alpha_lock: bool,
     pub opacity: f32,
-    pub buffer: CanvasBuffer,
+    pub blend_mode: BlendMode,
+    pub cels: BTreeMap<usize, CanvasBuffer>,
 }
 
-impl Layer {
+impl LayerTrack {
     #[must_use]
-    pub fn new(name: impl Into<String>, width: u32, height: u32) -> Self {
+    pub fn new(id: u64, name: impl Into<String>, width: u32, height: u32) -> Self {
+        let mut cels = BTreeMap::new();
+        cels.insert(0, CanvasBuffer::new(width, height));
         Self {
+            id,
             name: name.into(),
             visible: true,
+            locked: false,
+            alpha_lock: false,
             opacity: 1.0,
-            buffer: CanvasBuffer::new(width, height),
+            blend_mode: BlendMode::Normal,
+            cels,
         }
     }
-}
 
-/// A single animation frame composed of one or more raster layers.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Frame {
-    /// How many timeline ticks (1 = normal 1/FPS) this frame is held.
-    pub duration_frames: u32,
-    pub layers: Vec<Layer>,
-}
-
-impl Frame {
+    /// Returns `true` if this layer has an explicit keyframe cel at `frame_idx`.
     #[must_use]
-    pub fn new(width: u32, height: u32) -> Self {
-        Self {
-            duration_frames: 1,
-            layers: vec![Layer::new("Layer 1", width, height)],
-        }
+    pub fn has_keyframe(&self, frame_idx: usize) -> bool {
+        self.cels.contains_key(&frame_idx)
     }
 
-    /// Composites all visible layers of this frame into `target`.
-    pub fn composite_into(&self, target: &mut CanvasBuffer, opacity: f32, tint: Option<[u8; 3]>) {
-        for layer in &self.layers {
-            if layer.visible {
-                target.composite_over(&layer.buffer, layer.opacity * opacity, tint);
-            }
-        }
+    /// Resolves the active cel visible at `frame_idx` (exact keyframe or most recent held cel).
+    #[must_use]
+    pub fn resolved_cel(&self, frame_idx: usize) -> Option<(usize, &CanvasBuffer)> {
+        self.cels
+            .range(..=frame_idx)
+            .next_back()
+            .map(|(&idx, buf)| (idx, buf))
+    }
+
+    /// Returns a mutable reference to an explicit keyframe cel at `frame_idx`, creating it if absent.
+    pub fn ensure_cel_mut(
+        &mut self,
+        frame_idx: usize,
+        width: u32,
+        height: u32,
+    ) -> &mut CanvasBuffer {
+        self.cels
+            .entry(frame_idx)
+            .or_insert_with(|| CanvasBuffer::new(width, height))
+    }
+
+    fn shift_cels_for_insert(&mut self, insert_idx: usize) {
+        let shifted = std::mem::take(&mut self.cels)
+            .into_iter()
+            .map(|(k, v)| (if k >= insert_idx { k + 1 } else { k }, v))
+            .collect();
+        self.cels = shifted;
+    }
+
+    fn shift_cels_for_delete(&mut self, remove_idx: usize) {
+        let shifted: BTreeMap<usize, CanvasBuffer> = std::mem::take(&mut self.cels)
+            .into_iter()
+            .filter_map(|(k, v)| {
+                if k == remove_idx {
+                    None
+                } else if k > remove_idx {
+                    Some((k - 1, v))
+                } else {
+                    Some((k, v))
+                }
+            })
+            .collect();
+        self.cels = shifted;
     }
 }
 
-/// Root animation project state.
+/// Root animation project state using global timeline layer tracks.
 #[derive(Debug, Clone)]
 pub struct Project {
     pub width: u32,
@@ -81,13 +118,15 @@ pub struct Project {
     pub fps: f32,
     pub background: Rgba,
     pub onion_skin: OnionSkinSettings,
-    pub frames: Vec<Frame>,
+    pub frame_holds: Vec<u32>,
+    pub layers: Vec<LayerTrack>,
     pub active_frame: usize,
     pub active_layer: usize,
+    next_layer_id: u64,
 }
 
 impl Project {
-    /// Creates a new project with a single blank frame.
+    /// Creates a new project with one frame and one layer track.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
         Self {
@@ -96,185 +135,312 @@ impl Project {
             fps: 12.0,
             background: Rgba::WHITE,
             onion_skin: OnionSkinSettings::default(),
-            frames: vec![Frame::new(width, height)],
+            frame_holds: vec![1],
+            layers: vec![LayerTrack::new(1, "Layer 1", width, height)],
             active_frame: 0,
             active_layer: 0,
+            next_layer_id: 2,
         }
     }
 
-    /// Returns a reference to the active layer, if valid.
     #[must_use]
-    pub fn active_layer_ref(&self) -> Option<&Layer> {
-        self.frames
-            .get(self.active_frame)
-            .and_then(|frame| frame.layers.get(self.active_layer))
+    pub fn frame_count(&self) -> usize {
+        self.frame_holds.len()
     }
 
-    /// Returns a mutable reference to the active layer, if valid.
-    pub fn active_layer_mut(&mut self) -> Option<&mut Layer> {
-        self.frames
-            .get_mut(self.active_frame)
-            .and_then(|frame| frame.layers.get_mut(self.active_layer))
+    #[must_use]
+    pub fn active_layer_ref(&self) -> Option<&LayerTrack> {
+        self.layers.get(self.active_layer)
     }
 
-    /// Appends a blank frame after the active frame and selects it.
+    pub fn active_layer_mut(&mut self) -> Option<&mut LayerTrack> {
+        self.layers.get_mut(self.active_layer)
+    }
+
+    /// Resolves the buffer currently shown on the active layer at `active_frame`.
+    #[must_use]
+    pub fn active_cel_ref(&self) -> Option<&CanvasBuffer> {
+        self.active_layer_ref()?
+            .resolved_cel(self.active_frame)
+            .map(|(_, buf)| buf)
+    }
+
+    /// Ensures the active layer has an editable keyframe cel at `active_frame` (unless locked).
+    pub fn ensure_active_cel_mut(&mut self) -> Option<(u64, &mut CanvasBuffer)> {
+        let w = self.width;
+        let h = self.height;
+        let frame_idx = self.active_frame;
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if layer.locked {
+            return None;
+        }
+        let id = layer.id;
+        Some((id, layer.ensure_cel_mut(frame_idx, w, h)))
+    }
+
+    /// Inserts a new timeline frame after `active_frame` and creates a blank cel on the active layer.
     pub fn add_frame_after_active(&mut self) {
-        let insert_idx = (self.active_frame + 1).min(self.frames.len());
-        self.frames
-            .insert(insert_idx, Frame::new(self.width, self.height));
+        let insert_idx = (self.active_frame + 1).min(self.frame_holds.len());
+        self.frame_holds.insert(insert_idx, 1);
+        for layer in &mut self.layers {
+            layer.shift_cels_for_insert(insert_idx);
+        }
+        if let Some(layer) = self.layers.get_mut(self.active_layer) {
+            layer
+                .cels
+                .insert(insert_idx, CanvasBuffer::new(self.width, self.height));
+        }
         self.active_frame = insert_idx;
-        self.active_layer = 0;
     }
 
-    /// Duplicates the active frame after itself and selects the copy.
+    /// Duplicates the active frame slot and clones the active layer's resolved cel into it.
     pub fn duplicate_active_frame(&mut self) {
-        let cloned = self.frames[self.active_frame].clone();
-        let insert_idx = (self.active_frame + 1).min(self.frames.len());
-        self.frames.insert(insert_idx, cloned);
+        let src_frame = self.active_frame;
+        let hold = self.frame_holds.get(src_frame).copied().unwrap_or(1);
+        let insert_idx = (src_frame + 1).min(self.frame_holds.len());
+        let cloned_cel = self
+            .layers
+            .get(self.active_layer)
+            .and_then(|l| l.resolved_cel(src_frame))
+            .map(|(_, buf)| buf.clone())
+            .unwrap_or_else(|| CanvasBuffer::new(self.width, self.height));
+
+        self.frame_holds.insert(insert_idx, hold);
+        for layer in &mut self.layers {
+            layer.shift_cels_for_insert(insert_idx);
+        }
+        if let Some(layer) = self.layers.get_mut(self.active_layer) {
+            layer.cels.insert(insert_idx, cloned_cel);
+        }
         self.active_frame = insert_idx;
-        self.active_layer = self
-            .active_layer
-            .min(self.frames[self.active_frame].layers.len() - 1);
     }
 
-    /// Deletes the active frame if more than one frame exists.
+    /// Deletes the active frame slot if more than one frame exists.
     pub fn delete_active_frame(&mut self) {
-        if self.frames.len() <= 1 {
+        if self.frame_holds.len() <= 1 {
             return;
         }
-        self.frames.remove(self.active_frame);
-        if self.active_frame >= self.frames.len() {
-            self.active_frame = self.frames.len() - 1;
+        let remove_idx = self.active_frame;
+        self.frame_holds.remove(remove_idx);
+        for layer in &mut self.layers {
+            layer.shift_cels_for_delete(remove_idx);
         }
-        self.active_layer = self
-            .active_layer
-            .min(self.frames[self.active_frame].layers.len() - 1);
+        if self.active_frame >= self.frame_holds.len() {
+            self.active_frame = self.frame_holds.len() - 1;
+        }
     }
 
-    /// Adds a new blank layer above the active layer and selects it.
+    /// Creates or resets a blank keyframe cel at `(active_layer, active_frame)`.
+    pub fn insert_blank_keyframe(&mut self) {
+        let w = self.width;
+        let h = self.height;
+        let frame_idx = self.active_frame;
+        if let Some(layer) = self.layers.get_mut(self.active_layer)
+            && !layer.locked
+        {
+            layer.cels.insert(frame_idx, CanvasBuffer::new(w, h));
+        }
+    }
+
+    /// Adds a new layer track above the active layer and selects it.
     pub fn add_layer(&mut self, base_name: &str) {
-        let frame = &mut self.frames[self.active_frame];
-        let number = frame.layers.len() + 1;
-        let insert_idx = (self.active_layer + 1).min(frame.layers.len());
-        frame.layers.insert(
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let number = self.layers.len() + 1;
+        let insert_idx = (self.active_layer + 1).min(self.layers.len());
+        self.layers.insert(
             insert_idx,
-            Layer::new(format!("{base_name} {number}"), self.width, self.height),
+            LayerTrack::new(id, format!("{base_name} {number}"), self.width, self.height),
         );
         self.active_layer = insert_idx;
     }
 
-    /// Duplicates the active layer above itself and selects the copy.
+    /// Duplicates the active layer track above itself and selects the copy.
     pub fn duplicate_active_layer(&mut self) {
-        let frame = &mut self.frames[self.active_frame];
-        if let Some(mut cloned) = frame.layers.get(self.active_layer).cloned() {
+        if let Some(mut cloned) = self.layers.get(self.active_layer).cloned() {
+            cloned.id = self.next_layer_id;
+            self.next_layer_id += 1;
             cloned.name = format!("{} *", cloned.name);
-            let insert_idx = (self.active_layer + 1).min(frame.layers.len());
-            frame.layers.insert(insert_idx, cloned);
+            let insert_idx = (self.active_layer + 1).min(self.layers.len());
+            self.layers.insert(insert_idx, cloned);
             self.active_layer = insert_idx;
         }
     }
 
-    /// Deletes the active layer if the active frame has more than one layer.
+    /// Deletes the active layer track if more than one layer exists.
     pub fn delete_active_layer(&mut self) {
-        let frame = &mut self.frames[self.active_frame];
-        if frame.layers.len() <= 1 {
+        if self.layers.len() <= 1 {
             return;
         }
-        frame.layers.remove(self.active_layer);
-        if self.active_layer >= frame.layers.len() {
-            self.active_layer = frame.layers.len() - 1;
+        self.layers.remove(self.active_layer);
+        if self.active_layer >= self.layers.len() {
+            self.active_layer = self.layers.len() - 1;
         }
     }
 
-    /// Moves the active layer one step higher in the stack.
+    /// Moves the active layer track one step higher in the stack.
     pub fn move_active_layer_up(&mut self) -> bool {
-        let frame = &mut self.frames[self.active_frame];
-        if self.active_layer + 1 >= frame.layers.len() {
+        if self.active_layer + 1 >= self.layers.len() {
             return false;
         }
-        frame.layers.swap(self.active_layer, self.active_layer + 1);
+        self.layers.swap(self.active_layer, self.active_layer + 1);
         self.active_layer += 1;
         true
     }
 
-    /// Moves the active layer one step lower in the stack.
+    /// Moves the active layer track one step lower in the stack.
     pub fn move_active_layer_down(&mut self) -> bool {
-        let frame = &mut self.frames[self.active_frame];
         if self.active_layer == 0 {
             return false;
         }
-        frame.layers.swap(self.active_layer, self.active_layer - 1);
+        self.layers.swap(self.active_layer, self.active_layer - 1);
         self.active_layer -= 1;
         true
     }
 
-    /// Clears the active layer of the active frame, returning a full-canvas delta if non-empty.
-    pub fn clear_active_layer(&mut self) -> Option<PixelDelta> {
+    /// Merges the active layer down into the layer immediately below it across all keyframes.
+    pub fn merge_active_layer_down(&mut self) -> bool {
+        if self.active_layer == 0 || self.active_layer >= self.layers.len() {
+            return false;
+        }
+        let upper = self.layers.remove(self.active_layer);
+        self.active_layer -= 1;
+        let lower = &mut self.layers[self.active_layer];
+
+        let mut all_frames = BTreeSet::new();
+        all_frames.extend(lower.cels.keys().copied());
+        all_frames.extend(upper.cels.keys().copied());
+
+        for frame_idx in all_frames {
+            let mut merged = lower
+                .resolved_cel(frame_idx)
+                .map(|(_, b)| b.clone())
+                .unwrap_or_else(|| CanvasBuffer::new(self.width, self.height));
+            if upper.visible
+                && let Some((_, up_buf)) = upper.resolved_cel(frame_idx)
+            {
+                merged.composite_over_with_mode(up_buf, upper.opacity, None, upper.blend_mode);
+            }
+            lower.cels.insert(frame_idx, merged);
+        }
+        true
+    }
+
+    /// Clears the active cel (or ensures a blank keyframe at `active_frame`), returning a delta.
+    pub fn clear_active_cel(&mut self) -> Option<PixelDelta> {
+        let w = self.width;
+        let h = self.height;
         let frame_idx = self.active_frame;
-        let layer_idx = self.active_layer;
-        let layer = self.active_layer_mut()?;
-        let rect = layer.buffer.full_rect();
-        let before_rgba = layer.buffer.as_bytes().to_vec();
-        layer.buffer.clear();
-        let after_rgba = layer.buffer.as_bytes().to_vec();
-        if before_rgba == after_rgba {
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if layer.locked {
             return None;
         }
-        Some(PixelDelta {
+        let layer_id = layer.id;
+        let cel = layer.ensure_cel_mut(frame_idx, w, h);
+        let rect = cel.full_rect();
+        let before_rgba = cel.as_bytes().to_vec();
+        cel.clear();
+        let after_rgba = cel.as_bytes().to_vec();
+        (before_rgba != after_rgba).then_some(PixelDelta {
+            layer_id,
             frame_idx,
-            layer_idx,
             rect,
             before_rgba,
             after_rgba,
         })
     }
 
-    /// Flood-fills the active layer starting at `(x, y)` and returns a reversible [`PixelDelta`].
-    pub fn flood_fill_active_layer(
+    /// Flips the active cel horizontally (`horizontal = true`) or vertically, returning a delta.
+    pub fn flip_active_cel(&mut self, horizontal: bool) -> Option<PixelDelta> {
+        let w = self.width;
+        let h = self.height;
+        let frame_idx = self.active_frame;
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if layer.locked {
+            return None;
+        }
+        let layer_id = layer.id;
+        let resolved_clone = layer.resolved_cel(frame_idx).map(|(_, b)| b.clone());
+        let cel = layer
+            .cels
+            .entry(frame_idx)
+            .or_insert_with(|| resolved_clone.unwrap_or_else(|| CanvasBuffer::new(w, h)));
+        let rect = cel.full_rect();
+        let before_rgba = cel.as_bytes().to_vec();
+        if horizontal {
+            cel.flip_horizontal();
+        } else {
+            cel.flip_vertical();
+        }
+        let after_rgba = cel.as_bytes().to_vec();
+        (before_rgba != after_rgba).then_some(PixelDelta {
+            layer_id,
+            frame_idx,
+            rect,
+            before_rgba,
+            after_rgba,
+        })
+    }
+
+    /// Flood-fills the active cel at `(x, y)` and returns a reversible [`PixelDelta`].
+    pub fn flood_fill_active_cel(
         &mut self,
         x: u32,
         y: u32,
         color: Rgba,
         tolerance: u8,
+        selection: Option<&SelectionMask>,
     ) -> Option<PixelDelta> {
+        let w = self.width;
+        let h = self.height;
         let frame_idx = self.active_frame;
-        let layer_idx = self.active_layer;
-        let layer = self.active_layer_mut()?;
-        let snapshot = layer.buffer.clone();
-        let rect = layer.buffer.flood_fill(x, y, color, tolerance)?;
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if layer.locked {
+            return None;
+        }
+        let layer_id = layer.id;
+        let alpha_lock = layer.alpha_lock;
+        let cel = layer.ensure_cel_mut(frame_idx, w, h);
+        let snapshot = cel.clone();
+        let rect = cel.flood_fill(x, y, color, tolerance, alpha_lock, selection)?;
         let mut before_rgba = Vec::new();
         let mut after_rgba = Vec::new();
         snapshot.write_region_rgba(rect, &mut before_rgba);
-        layer.buffer.write_region_rgba(rect, &mut after_rgba);
+        cel.write_region_rgba(rect, &mut after_rgba);
         Some(PixelDelta {
+            layer_id,
             frame_idx,
-            layer_idx,
             rect,
             before_rgba,
             after_rgba,
         })
     }
 
-    /// Applies an undo or redo [`PixelDelta`], returning `true` if the active frame changed.
+    /// Applies an undo or redo [`PixelDelta`] by layer ID.
     pub fn apply_delta(&mut self, delta: &PixelDelta, is_undo: bool) -> bool {
-        let Some(frame) = self.frames.get_mut(delta.frame_idx) else {
+        let Some((layer_idx, layer)) = self
+            .layers
+            .iter_mut()
+            .enumerate()
+            .find(|(_, l)| l.id == delta.layer_id)
+        else {
             return false;
         };
-        let Some(layer) = frame.layers.get_mut(delta.layer_idx) else {
-            return false;
-        };
+        let cel = layer.ensure_cel_mut(delta.frame_idx, self.width, self.height);
         let bytes = if is_undo {
             &delta.before_rgba
         } else {
             &delta.after_rgba
         };
-        layer.buffer.apply_region_rgba(delta.rect, bytes);
-        self.active_frame = delta.frame_idx;
-        self.active_layer = delta.layer_idx;
+        cel.apply_region_rgba(delta.rect, bytes);
+        self.active_layer = layer_idx;
+        if delta.frame_idx < self.frame_holds.len() {
+            self.active_frame = delta.frame_idx;
+        }
         true
     }
 
-    /// Paints a stroke segment onto the active layer of the active frame and returns the modified region.
+    /// Paints a stroke segment onto the active cel, respecting visibility, lock, alpha lock, and selection.
     pub fn draw_stroke_segment(
         &mut self,
         x0: f32,
@@ -282,35 +448,57 @@ impl Project {
         x1: f32,
         y1: f32,
         brush: &BrushSettings,
+        selection: Option<&SelectionMask>,
     ) -> Option<DirtyRect> {
-        let layer = self.active_layer_mut()?;
-        if !layer.visible {
+        let w = self.width;
+        let h = self.height;
+        let frame_idx = self.active_frame;
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if !layer.visible || layer.locked {
             return None;
         }
-        layer.buffer.draw_stroke_segment(x0, y0, x1, y1, brush)
+        let alpha_lock = layer.alpha_lock;
+        let cel = layer.ensure_cel_mut(frame_idx, w, h);
+        cel.draw_stroke_segment((x0, y0), (x1, y1), brush, alpha_lock, selection)
     }
 
     /// Advances `active_frame` by one step, wrapping around at the end.
     pub fn step_next_frame(&mut self) {
-        if !self.frames.is_empty() {
-            self.active_frame = (self.active_frame + 1) % self.frames.len();
-            self.active_layer = self
-                .active_layer
-                .min(self.frames[self.active_frame].layers.len() - 1);
+        if !self.frame_holds.is_empty() {
+            self.active_frame = (self.active_frame + 1) % self.frame_holds.len();
         }
     }
 
     /// Steps `active_frame` back by one frame, wrapping around at zero.
     pub fn step_prev_frame(&mut self) {
-        if !self.frames.is_empty() {
+        if !self.frame_holds.is_empty() {
             self.active_frame = if self.active_frame == 0 {
-                self.frames.len() - 1
+                self.frame_holds.len() - 1
             } else {
                 self.active_frame - 1
             };
-            self.active_layer = self
-                .active_layer
-                .min(self.frames[self.active_frame].layers.len() - 1);
+        }
+    }
+
+    fn composite_frame_layers_into(
+        &self,
+        frame_idx: usize,
+        target: &mut CanvasBuffer,
+        opacity: f32,
+        tint: Option<[u8; 3]>,
+    ) {
+        for layer in &self.layers {
+            if !layer.visible {
+                continue;
+            }
+            if let Some((_, cel)) = layer.resolved_cel(frame_idx) {
+                let mode = if tint.is_some() {
+                    BlendMode::Normal
+                } else {
+                    layer.blend_mode
+                };
+                target.composite_over_with_mode(cel, layer.opacity * opacity, tint, mode);
+            }
         }
     }
 
@@ -321,14 +509,16 @@ impl Project {
 
         if include_onion_skin && self.onion_skin.enabled {
             if let Some(prev_idx) = self.active_frame.checked_sub(1) {
-                self.frames[prev_idx].composite_into(
+                self.composite_frame_layers_into(
+                    prev_idx,
                     &mut out,
                     self.onion_skin.prev_opacity,
                     Some(self.onion_skin.prev_tint),
                 );
             }
-            if let Some(next_frame) = self.frames.get(self.active_frame + 1) {
-                next_frame.composite_into(
+            if self.active_frame + 1 < self.frame_holds.len() {
+                self.composite_frame_layers_into(
+                    self.active_frame + 1,
                     &mut out,
                     self.onion_skin.next_opacity,
                     Some(self.onion_skin.next_tint),
@@ -336,13 +526,11 @@ impl Project {
             }
         }
 
-        for layer in self.frames[self.active_frame]
-            .layers
-            .iter()
-            .take(self.active_layer)
-        {
-            if layer.visible {
-                out.composite_over(&layer.buffer, layer.opacity, None);
+        for layer in self.layers.iter().take(self.active_layer) {
+            if layer.visible
+                && let Some((_, cel)) = layer.resolved_cel(self.active_frame)
+            {
+                out.composite_over_with_mode(cel, layer.opacity, None, layer.blend_mode);
             }
         }
 
@@ -357,13 +545,11 @@ impl Project {
         rect: DirtyRect,
     ) {
         target.copy_region_from(underlay, rect);
-        for layer in self.frames[self.active_frame]
-            .layers
-            .iter()
-            .skip(self.active_layer)
-        {
-            if layer.visible {
-                target.composite_region_over(&layer.buffer, rect, layer.opacity, None);
+        for layer in self.layers.iter().skip(self.active_layer) {
+            if layer.visible
+                && let Some((_, cel)) = layer.resolved_cel(self.active_frame)
+            {
+                target.composite_region_over(cel, rect, layer.opacity, None, layer.blend_mode);
             }
         }
     }
@@ -372,13 +558,11 @@ impl Project {
     #[must_use]
     pub fn render_composite(&self, include_onion_skin: bool) -> CanvasBuffer {
         let mut out = self.render_underlay(include_onion_skin);
-        for layer in self.frames[self.active_frame]
-            .layers
-            .iter()
-            .skip(self.active_layer)
-        {
-            if layer.visible {
-                out.composite_over(&layer.buffer, layer.opacity, None);
+        for layer in self.layers.iter().skip(self.active_layer) {
+            if layer.visible
+                && let Some((_, cel)) = layer.resolved_cel(self.active_frame)
+            {
+                out.composite_over_with_mode(cel, layer.opacity, None, layer.blend_mode);
             }
         }
         out
@@ -390,48 +574,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_lifecycle_add_duplicate_delete() {
+    fn frame_and_layer_track_holds_work() {
         let mut project = Project::new(16, 16);
-        assert_eq!(project.frames.len(), 1);
+        assert_eq!(project.frame_count(), 1);
 
         let brush = BrushSettings::default();
-        project.draw_stroke_segment(2.0, 2.0, 10.0, 2.0, &brush);
-        project.duplicate_active_frame();
-        assert_eq!(project.frames.len(), 2);
+        project.draw_stroke_segment(2.0, 2.0, 10.0, 2.0, &brush, None);
+
+        // Add a second layer ("Lineart") and add frame 1.
+        project.add_layer("Layer");
+        assert_eq!(project.layers.len(), 2);
+        project.add_frame_after_active();
+        assert_eq!(project.frame_count(), 2);
         assert_eq!(project.active_frame, 1);
 
-        let px = project.frames[1].layers[0].buffer.pixel(6, 2).unwrap();
-        assert!(px.a > 0);
-
-        project.add_frame_after_active();
-        assert_eq!(project.frames.len(), 3);
-        assert_eq!(project.active_frame, 2);
+        // Layer 0 ("Layer 1") still resolves its cel from frame 0 at frame 1.
+        let bg_px = project.layers[0]
+            .resolved_cel(1)
+            .unwrap()
+            .1
+            .pixel(6, 2)
+            .unwrap();
+        assert!(bg_px.a > 0);
+        // Active layer 1 has a fresh blank keyframe at frame 1.
+        assert!(project.layers[1].has_keyframe(1));
 
         project.delete_active_frame();
-        assert_eq!(project.frames.len(), 2);
-
-        project.delete_active_frame();
-        project.delete_active_frame();
-        assert_eq!(project.frames.len(), 1);
+        assert_eq!(project.frame_count(), 1);
     }
 
     #[test]
-    fn layer_stack_add_reorder_delete() {
+    fn merge_down_combines_layers_and_respects_blend_mode() {
         let mut project = Project::new(8, 8);
-        assert_eq!(project.frames[0].layers.len(), 1);
+        project.layers[0]
+            .cels
+            .get_mut(&0)
+            .unwrap()
+            .fill(Rgba::new(200, 100, 100, 255));
+        project.add_layer("Shade");
+        project.layers[1].blend_mode = BlendMode::Multiply;
+        project.layers[1]
+            .cels
+            .get_mut(&0)
+            .unwrap()
+            .fill(Rgba::new(128, 255, 255, 255));
 
-        project.add_layer("Layer");
-        assert_eq!(project.frames[0].layers.len(), 2);
-        assert_eq!(project.active_layer, 1);
-
-        assert!(project.move_active_layer_down());
-        assert_eq!(project.active_layer, 0);
-        assert!(project.move_active_layer_up());
-        assert_eq!(project.active_layer, 1);
-
-        project.delete_active_layer();
-        assert_eq!(project.frames[0].layers.len(), 1);
-        project.delete_active_layer();
-        assert_eq!(project.frames[0].layers.len(), 1);
+        assert!(project.merge_active_layer_down());
+        assert_eq!(project.layers.len(), 1);
+        let px = project.layers[0]
+            .resolved_cel(0)
+            .unwrap()
+            .1
+            .pixel(0, 0)
+            .unwrap();
+        assert!(px.r < 110);
     }
 }

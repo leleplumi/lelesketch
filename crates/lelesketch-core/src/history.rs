@@ -1,12 +1,12 @@
-//! Compact dirty-region undo/redo history for raster strokes and fills.
+//! Compact dirty-region undo/redo history for raster strokes, fills, and transforms.
 
 use crate::canvas::{CanvasBuffer, DirtyRect};
 
-/// Reversible pixel edit restricted to a single [`DirtyRect`] on one frame & layer.
+/// Reversible pixel edit restricted to a single [`DirtyRect`] on one layer track and frame.
 #[derive(Debug, Clone)]
 pub struct PixelDelta {
+    pub layer_id: u64,
     pub frame_idx: usize,
-    pub layer_idx: usize,
     pub rect: DirtyRect,
     pub before_rgba: Vec<u8>,
     pub after_rgba: Vec<u8>,
@@ -69,22 +69,22 @@ impl HistoryStack {
     }
 }
 
-/// Records an in-progress stroke's pre-edit layer copy to compute a compact delta on commit.
+/// Records an in-progress stroke's pre-edit cel copy to compute a compact delta on commit.
 #[derive(Debug, Clone)]
 pub struct StrokeRecorder {
+    pub layer_id: u64,
     pub frame_idx: usize,
-    pub layer_idx: usize,
     pub snapshot: CanvasBuffer,
     pub dirty: Option<DirtyRect>,
 }
 
 impl StrokeRecorder {
     #[must_use]
-    pub fn begin(frame_idx: usize, layer_idx: usize, layer_buffer: &CanvasBuffer) -> Self {
+    pub fn begin(layer_id: u64, frame_idx: usize, cel_buffer: &CanvasBuffer) -> Self {
         Self {
+            layer_id,
             frame_idx,
-            layer_idx,
-            snapshot: layer_buffer.clone(),
+            snapshot: cel_buffer.clone(),
             dirty: None,
         }
     }
@@ -109,8 +109,8 @@ impl StrokeRecorder {
             return None;
         }
         Some(PixelDelta {
+            layer_id: self.layer_id,
             frame_idx: self.frame_idx,
-            layer_idx: self.layer_idx,
             rect,
             before_rgba,
             after_rgba,
@@ -126,14 +126,13 @@ mod tests {
     #[test]
     fn stroke_recorder_captures_compact_delta_and_roundtrips() {
         let mut buf = CanvasBuffer::new(32, 32);
-        let rec = StrokeRecorder::begin(0, 0, &buf);
+        let mut rec = StrokeRecorder::begin(1, 0, &buf);
         let brush = BrushSettings {
             color: Rgba::new(255, 0, 0, 255),
             size: 6.0,
             ..BrushSettings::default()
         };
-        let mut rec = rec;
-        rec.record_dirty(buf.draw_stroke_segment(8.0, 8.0, 16.0, 8.0, &brush));
+        rec.record_dirty(buf.draw_stroke_segment((8.0, 8.0), (16.0, 8.0), &brush, false, None));
         let delta = rec.finish(&buf).expect("non-empty stroke delta");
         assert!(delta.rect.width < 32);
         assert!(delta.rect.height < 32);
