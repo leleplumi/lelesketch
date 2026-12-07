@@ -497,6 +497,42 @@ impl Language {
 
             (Self::En, TextKey::AudioResetTrim) => "Reset Trim",
             (Self::PtBr, TextKey::AudioResetTrim) => "Resetar Corte",
+
+            (Self::En, TextKey::LockAspect) => "Lock Aspect",
+            (Self::PtBr, TextKey::LockAspect) => "Travar Proporção",
+
+            (Self::En, TextKey::SwapOrientation) => "Swap Width / Height",
+            (Self::PtBr, TextKey::SwapOrientation) => "Inverter Largura / Altura",
+
+            (Self::En, TextKey::RatioFree) => "Free",
+            (Self::PtBr, TextKey::RatioFree) => "Livre",
+
+            (Self::En, TextKey::CategoryVideo) => "Animation / Video",
+            (Self::PtBr, TextKey::CategoryVideo) => "Animação / Vídeo",
+
+            (Self::En, TextKey::CategorySocial) => "Social / Vertical",
+            (Self::PtBr, TextKey::CategorySocial) => "Social / Vertical",
+
+            (Self::En, TextKey::CategoryPixel) => "Pixel Art",
+            (Self::PtBr, TextKey::CategoryPixel) => "Pixel Art",
+
+            (Self::En, TextKey::DarkBg) => "Dark",
+            (Self::PtBr, TextKey::DarkBg) => "Escuro",
+
+            (Self::En, TextKey::CustomBg) => "Custom",
+            (Self::PtBr, TextKey::CustomBg) => "Cor",
+
+            (Self::En, TextKey::PreviewLabel) => "Canvas Preview",
+            (Self::PtBr, TextKey::PreviewLabel) => "Prévia do Canvas",
+
+            (Self::En, TextKey::LandscapeLabel) => "Landscape",
+            (Self::PtBr, TextKey::LandscapeLabel) => "Paisagem",
+
+            (Self::En, TextKey::PortraitLabel) => "Portrait",
+            (Self::PtBr, TextKey::PortraitLabel) => "Retrato",
+
+            (Self::En, TextKey::SquareLabel) => "Square",
+            (Self::PtBr, TextKey::SquareLabel) => "Quadrado",
         }
     }
 }
@@ -643,6 +679,18 @@ pub enum TextKey {
     AudioTrimIn,
     AudioTrimOut,
     AudioResetTrim,
+    LockAspect,
+    SwapOrientation,
+    RatioFree,
+    CategoryVideo,
+    CategorySocial,
+    CategoryPixel,
+    DarkBg,
+    CustomBg,
+    PreviewLabel,
+    LandscapeLabel,
+    PortraitLabel,
+    SquareLabel,
 }
 
 #[cfg(test)]
