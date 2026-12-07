@@ -148,8 +148,14 @@ impl LelesketchApp {
             .map(|d| (*d.font).as_ref().to_vec())
             .unwrap_or_default();
 
+        let language = cfg.parsed_language();
+        let mut project = Project::new(960, 540);
+        if let Some(first) = project.layers.first_mut() {
+            first.name = format!("{} 1", language.text(TextKey::LayerDefaultName));
+        }
+
         Self {
-            project: Project::new(960, 540),
+            project,
             tool: ActiveTool::Brush,
             active_preset: Some(BrushPreset::InkPen),
             brush,
@@ -158,7 +164,7 @@ impl LelesketchApp {
             palette: cfg.parsed_palette(),
             bucket_tolerance: 24,
             color_wheel,
-            language: cfg.parsed_language(),
+            language,
             shortcuts: cfg.shortcuts,
             settings_open: false,
             settings_tab: SettingsTab::Shortcuts,

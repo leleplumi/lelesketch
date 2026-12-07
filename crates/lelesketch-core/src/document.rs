@@ -125,6 +125,7 @@ pub struct Project {
     pub active_frame: usize,
     pub active_layer: usize,
     next_layer_id: u64,
+    next_layer_number: u64,
 }
 
 impl Project {
@@ -143,6 +144,7 @@ impl Project {
             active_frame: 0,
             active_layer: 0,
             next_layer_id: 2,
+            next_layer_number: 2,
         }
     }
 
@@ -281,15 +283,29 @@ impl Project {
         }
     }
 
+    fn layer_name_exists(&self, name: &str) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| layer.name.eq_ignore_ascii_case(name))
+    }
+
     /// Adds a new layer track above the active layer and selects it.
     pub fn add_layer(&mut self, base_name: &str) {
         let id = self.next_layer_id;
         self.next_layer_id += 1;
-        let number = self.layers.len() + 1;
+        let mut number = self.next_layer_number;
+        let name = loop {
+            let candidate = format!("{base_name} {number}");
+            number += 1;
+            if !self.layer_name_exists(&candidate) {
+                break candidate;
+            }
+        };
+        self.next_layer_number = number;
         let insert_idx = (self.active_layer + 1).min(self.layers.len());
         self.layers.insert(
             insert_idx,
-            LayerTrack::new(id, format!("{base_name} {number}"), self.width, self.height),
+            LayerTrack::new(id, name, self.width, self.height),
         );
         self.active_layer = insert_idx;
     }
@@ -299,7 +315,14 @@ impl Project {
         if let Some(mut cloned) = self.layers.get(self.active_layer).cloned() {
             cloned.id = self.next_layer_id;
             self.next_layer_id += 1;
-            cloned.name = format!("{} *", cloned.name);
+            let base_copy = format!("{} *", cloned.name);
+            let mut copy_name = base_copy.clone();
+            let mut suffix = 2u32;
+            while self.layer_name_exists(&copy_name) {
+                copy_name = format!("{base_copy} {suffix}");
+                suffix += 1;
+            }
+            cloned.name = copy_name;
             let insert_idx = (self.active_layer + 1).min(self.layers.len());
             self.layers.insert(insert_idx, cloned);
             self.active_layer = insert_idx;
@@ -774,5 +797,33 @@ mod tests {
         assert_eq!(project.frame_holds[0], 3);
         assert!(project.layers[0].has_keyframe(1));
         assert!(project.layers[0].cels[&1].has_ink());
+    }
+
+    #[test]
+    fn add_layer_never_duplicates_names_after_deletion() {
+        let mut project = Project::new(8, 8);
+        project.add_layer("Camada");
+        assert_eq!(project.layers[1].name, "Camada 2");
+        project.add_layer("Camada");
+        assert_eq!(project.layers[2].name, "Camada 3");
+
+        // Deleting bottom layer leaves "Camada 2" and "Camada 3"; adding should produce "Camada 4".
+        project.active_layer = 0;
+        project.delete_active_layer();
+        project.add_layer("Camada");
+        assert_eq!(project.layers[1].name, "Camada 4");
+
+        // Manual collision check skips already-used numbers.
+        project.layers[1].name = "Camada 5".to_string();
+        project.add_layer("Camada");
+        assert_eq!(project.layers[2].name, "Camada 6");
+
+        // Duplicating twice never reuses the exact same copy name.
+        project.active_layer = 2;
+        project.duplicate_active_layer();
+        assert_eq!(project.layers[3].name, "Camada 6 *");
+        project.active_layer = 2;
+        project.duplicate_active_layer();
+        assert_eq!(project.layers[3].name, "Camada 6 * 2");
     }
 }
