@@ -7,3 +7,4 @@ authors.workspace = true
 description = "Core raster canvas, frame-by-frame animation model, and i18n for lelesketch"
 
 [dependencies]
+ab_glyph = "0.2.32"

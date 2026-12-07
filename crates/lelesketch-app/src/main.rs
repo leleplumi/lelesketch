@@ -3,14 +3,18 @@
 mod color_wheel;
 mod icons;
 mod panels;
+mod popup;
 mod theme;
+
+use std::time::Duration;
 
 use color_wheel::ColorWheelState;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use icons::{IconKind, icon_button};
 use lelesketch_core::{
     BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, FloatingTransform,
-    HistoryStack, Language, PixelDelta, Project, Rgba, SelectionMask, StrokeRecorder, TextKey,
+    HistoryStack, Language, PixelDelta, PressureMode, Project, Rgba, SelectionMask, StrokeRecorder,
+    TextKey,
 };
 use theme::{
     ACCENT_BLUE, BG_CANVAS_SURROUND, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED,
@@ -46,6 +50,7 @@ pub(crate) enum ActiveTool {
     Bucket,
     Ruler,
     Eyedropper,
+    Text,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +59,8 @@ enum TransformDragMode {
     ScaleCorner(usize),
     Rotate,
 }
+
+type BoundarySegment = ((u32, u32), (u32, u32));
 
 pub(crate) struct LelesketchApp {
     pub(crate) project: Project,
@@ -70,16 +77,21 @@ pub(crate) struct LelesketchApp {
     pub(crate) history: HistoryStack,
     pub(crate) active_stroke: Option<StrokeRecorder>,
     pub(crate) selection: Option<SelectionMask>,
-    pub(crate) selection_outline: Vec<Pos2>,
+    pub(crate) selection_segments: Vec<BoundarySegment>,
     rect_select_anchor: Option<Pos2>,
     rect_select_current: Option<Pos2>,
     lasso_points: Vec<Pos2>,
-    clipboard: Option<(CanvasBuffer, f32, f32)>,
+    pub(crate) clipboard: Option<(CanvasBuffer, f32, f32)>,
     pub(crate) floating_transform: Option<FloatingTransform>,
     transform_snapshot: Option<(u64, usize, CanvasBuffer)>,
     transform_drag: Option<(TransformDragMode, Pos2)>,
     ruler_anchor: Option<Pos2>,
     ruler_current: Option<Pos2>,
+    pub(crate) quick_popup_pos: Option<Pos2>,
+    pub(crate) text_anchor: Option<Pos2>,
+    pub(crate) text_draft: String,
+    pub(crate) text_font_size: f32,
+    pub(crate) font_bytes: Vec<u8>,
     pub(crate) renaming_layer: Option<usize>,
     pub(crate) rename_buffer: String,
     canvas_texture: Option<egui::TextureHandle>,
@@ -91,6 +103,10 @@ pub(crate) struct LelesketchApp {
     pub(crate) is_drawing: bool,
     pub(crate) stroke_p0: Option<Pos2>,
     pub(crate) stroke_p1: Option<Pos2>,
+    stabilizer_pos: Option<Pos2>,
+    smoothed_pressure: f32,
+    last_sample_time: f64,
+    last_sample_screen: Option<Pos2>,
     zoom: f32,
     pan: Vec2,
 }
@@ -103,6 +119,13 @@ impl LelesketchApp {
         let mut brush = BrushSettings::default();
         BrushPreset::InkPen.apply(&mut brush);
         brush.color = fg_color;
+
+        let font_bytes = egui::FontDefinitions::default()
+            .font_data
+            .values()
+            .next()
+            .map(|d| (*d.font).as_ref().to_vec())
+            .unwrap_or_default();
 
         Self {
             project: Project::new(960, 540),
@@ -119,7 +142,7 @@ impl LelesketchApp {
             history: HistoryStack::new(64),
             active_stroke: None,
             selection: None,
-            selection_outline: Vec::new(),
+            selection_segments: Vec::new(),
             rect_select_anchor: None,
             rect_select_current: None,
             lasso_points: Vec::new(),
@@ -129,6 +152,11 @@ impl LelesketchApp {
             transform_drag: None,
             ruler_anchor: None,
             ruler_current: None,
+            quick_popup_pos: None,
+            text_anchor: None,
+            text_draft: String::new(),
+            text_font_size: 32.0,
+            font_bytes,
             renaming_layer: None,
             rename_buffer: String::new(),
             canvas_texture: None,
@@ -140,6 +168,10 @@ impl LelesketchApp {
             is_drawing: false,
             stroke_p0: None,
             stroke_p1: None,
+            stabilizer_pos: None,
+            smoothed_pressure: 1.0,
+            last_sample_time: 0.0,
+            last_sample_screen: None,
             zoom: 1.0,
             pan: Vec2::ZERO,
         }
@@ -166,14 +198,32 @@ impl LelesketchApp {
         self.color_wheel.set_from_rgba(self.fg_color);
     }
 
+    pub(crate) fn set_selection(&mut self, sel: Option<SelectionMask>) {
+        self.selection_segments = sel
+            .as_ref()
+            .map(SelectionMask::boundary_segments)
+            .unwrap_or_default();
+        self.selection = sel;
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selection = None;
+        self.selection_segments.clear();
+    }
+
     pub(crate) fn select_tool(&mut self, tool: ActiveTool) {
         if tool != ActiveTool::MoveTransform {
             self.commit_floating_transform();
+        }
+        if tool != ActiveTool::Text {
+            self.text_anchor = None;
+            self.text_draft.clear();
         }
         self.tool = tool;
         self.is_drawing = false;
         self.stroke_p0 = None;
         self.stroke_p1 = None;
+        self.stabilizer_pos = None;
         self.ruler_anchor = None;
         self.ruler_current = None;
         self.rect_select_anchor = None;
@@ -205,10 +255,9 @@ impl LelesketchApp {
             .map(|(_, b)| b.clone())
             .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
         let sel = self.selection.take();
-        self.selection_outline.clear();
+        self.selection_segments.clear();
 
         if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
-            // If cel was newly created from a held frame, copy the resolved pixels into it first.
             if !cel.has_ink() && before_buf.has_ink() {
                 *cel = before_buf.clone();
             }
@@ -261,20 +310,39 @@ impl LelesketchApp {
         self.invalidate_full_canvas();
     }
 
-    fn copy_selection(&mut self) {
-        let Some(sel) = &self.selection else {
+    pub(crate) fn copy_selection(&mut self) {
+        let Some(cel) = self.project.active_cel_ref() else {
             return;
         };
-        if let Some(cel) = self.project.active_cel_ref()
-            && let Some(copied) = sel.copy_from(cel)
-        {
-            self.clipboard = Some((copied, sel.bounds.x as f32, sel.bounds.y as f32));
+        if let Some(sel) = &self.selection {
+            if let Some(copied) = sel.copy_from(cel) {
+                self.clipboard = Some((copied, sel.bounds.x as f32, sel.bounds.y as f32));
+            }
+        } else if let Some(bounds) = cel.content_bounds() {
+            let full_sel = SelectionMask::from_rect(
+                bounds.x as i32,
+                bounds.y as i32,
+                (bounds.x + bounds.width - 1) as i32,
+                (bounds.y + bounds.height - 1) as i32,
+                self.project.width,
+                self.project.height,
+            );
+            if let Some(sel) = full_sel
+                && let Some(copied) = sel.copy_from(cel)
+            {
+                self.clipboard = Some((copied, bounds.x as f32, bounds.y as f32));
+            }
         }
     }
 
-    fn cut_selection(&mut self) {
+    pub(crate) fn cut_selection(&mut self) {
         self.copy_selection();
-        self.delete_selection_pixels();
+        if self.selection.is_some() {
+            self.delete_selection_pixels();
+        } else if let Some(delta) = self.project.clear_active_cel() {
+            self.history.push(delta);
+            self.invalidate_full_canvas();
+        }
     }
 
     fn delete_selection_pixels(&mut self) {
@@ -282,14 +350,21 @@ impl LelesketchApp {
             return;
         };
         let frame_idx = self.project.active_frame;
+        let before_buf = self
+            .project
+            .active_cel_ref()
+            .cloned()
+            .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
         let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() else {
             return;
         };
-        let snapshot = cel.clone();
+        if !cel.has_ink() && before_buf.has_ink() {
+            *cel = before_buf.clone();
+        }
         if let Some(rect) = sel.clear_on(cel) {
             let mut before_rgba = Vec::new();
             let mut after_rgba = Vec::new();
-            snapshot.write_region_rgba(rect, &mut before_rgba);
+            before_buf.write_region_rgba(rect, &mut before_rgba);
             cel.write_region_rgba(rect, &mut after_rgba);
             self.history.push(PixelDelta {
                 layer_id,
@@ -302,15 +377,22 @@ impl LelesketchApp {
         }
     }
 
-    fn paste_clipboard(&mut self) {
+    pub(crate) fn paste_clipboard(&mut self) {
         let Some((buf, ox, oy)) = self.clipboard.clone() else {
             return;
         };
         self.commit_floating_transform();
-        self.selection = None;
-        self.selection_outline.clear();
+        self.clear_selection();
         let frame_idx = self.project.active_frame;
+        let resolved = self
+            .project
+            .active_cel_ref()
+            .cloned()
+            .unwrap_or_else(|| CanvasBuffer::new(self.project.width, self.project.height));
         if let Some((layer_id, cel)) = self.project.ensure_active_cel_mut() {
+            if !cel.has_ink() && resolved.has_ink() {
+                *cel = resolved;
+            }
             self.transform_snapshot = Some((layer_id, frame_idx, cel.clone()));
             self.floating_transform = Some(FloatingTransform::new(buf, ox + 12.0, oy + 12.0));
             self.tool = ActiveTool::MoveTransform;
@@ -339,6 +421,7 @@ impl LelesketchApp {
     }
 
     fn finish_active_stroke(&mut self) {
+        let pressure_brush = self.brush.with_pressure(self.smoothed_pressure);
         if let (Some(p0), Some(p1)) = (self.stroke_p0, self.stroke_p1) {
             let mid = p0.lerp(p1, 0.5);
             let dirty = self.project.draw_stroke_segment(
@@ -346,7 +429,7 @@ impl LelesketchApp {
                 mid.y,
                 p1.x,
                 p1.y,
-                &self.brush,
+                &pressure_brush,
                 self.selection.as_ref(),
             );
             self.record_dirty(dirty);
@@ -365,6 +448,7 @@ impl LelesketchApp {
         self.is_drawing = false;
         self.stroke_p0 = None;
         self.stroke_p1 = None;
+        self.stabilizer_pos = None;
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -387,40 +471,82 @@ impl LelesketchApp {
                 self.cut_selection();
             } else if cmd && i.key_pressed(egui::Key::V) {
                 self.paste_clipboard();
+            } else if cmd && i.key_pressed(egui::Key::A) {
+                if i.modifiers.shift {
+                    self.clear_selection();
+                } else {
+                    let sel = SelectionMask::from_rect(
+                        0,
+                        0,
+                        self.project.width as i32 - 1,
+                        self.project.height as i32 - 1,
+                        self.project.width,
+                        self.project.height,
+                    );
+                    self.set_selection(sel);
+                }
             } else if cmd && i.key_pressed(egui::Key::D) {
-                self.selection = None;
-                self.selection_outline.clear();
+                self.clear_selection();
+            } else if cmd && i.key_pressed(egui::Key::T) {
+                self.select_tool(ActiveTool::MoveTransform);
+            } else if cmd && i.key_pressed(egui::Key::Num0) {
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
             } else if i.key_pressed(egui::Key::Enter) && self.floating_transform.is_some() {
                 self.commit_floating_transform();
             } else if i.key_pressed(egui::Key::Escape) {
-                if self.floating_transform.is_some() {
+                if self.quick_popup_pos.is_some() {
+                    self.quick_popup_pos = None;
+                } else if self.floating_transform.is_some() {
                     self.cancel_floating_transform();
                 } else {
-                    self.selection = None;
-                    self.selection_outline.clear();
+                    self.clear_selection();
                 }
             } else if (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
                 && self.selection.is_some()
             {
                 self.delete_selection_pixels();
-            } else if i.key_pressed(egui::Key::V) {
-                self.select_tool(ActiveTool::MoveTransform);
-            } else if i.key_pressed(egui::Key::M) {
-                self.select_tool(ActiveTool::RectSelect);
-            } else if i.key_pressed(egui::Key::Q) {
-                self.select_tool(ActiveTool::LassoSelect);
-            } else if i.key_pressed(egui::Key::B) {
-                self.select_tool(ActiveTool::Brush);
-            } else if i.key_pressed(egui::Key::E) {
-                self.select_tool(ActiveTool::Eraser);
-            } else if i.key_pressed(egui::Key::G) {
-                self.select_tool(ActiveTool::Bucket);
-            } else if i.key_pressed(egui::Key::L) {
-                self.select_tool(ActiveTool::Ruler);
-            } else if i.key_pressed(egui::Key::I) {
-                self.select_tool(ActiveTool::Eyedropper);
-            } else if i.key_pressed(egui::Key::X) {
-                self.swap_fg_bg();
+            } else if !cmd {
+                if i.key_pressed(egui::Key::V) {
+                    self.select_tool(ActiveTool::MoveTransform);
+                } else if i.key_pressed(egui::Key::M) {
+                    self.select_tool(ActiveTool::RectSelect);
+                } else if i.key_pressed(egui::Key::Q) {
+                    self.select_tool(ActiveTool::LassoSelect);
+                } else if i.key_pressed(egui::Key::B) {
+                    self.select_tool(ActiveTool::Brush);
+                } else if i.key_pressed(egui::Key::E) {
+                    // Krita-style E toggles Eraser <-> Brush
+                    if self.tool == ActiveTool::Eraser {
+                        self.select_tool(ActiveTool::Brush);
+                    } else {
+                        self.select_tool(ActiveTool::Eraser);
+                    }
+                } else if i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::G) {
+                    self.select_tool(ActiveTool::Bucket);
+                } else if i.key_pressed(egui::Key::L) {
+                    self.select_tool(ActiveTool::Ruler);
+                } else if i.key_pressed(egui::Key::I) {
+                    self.select_tool(ActiveTool::Eyedropper);
+                } else if i.key_pressed(egui::Key::T) {
+                    self.select_tool(ActiveTool::Text);
+                } else if i.key_pressed(egui::Key::X) {
+                    self.swap_fg_bg();
+                } else if i.key_pressed(egui::Key::OpenBracket) {
+                    self.brush.size = (self.brush.size - 2.0).max(1.0);
+                } else if i.key_pressed(egui::Key::CloseBracket) {
+                    self.brush.size = (self.brush.size + 2.0).min(96.0);
+                } else if i.key_pressed(egui::Key::Comma) || i.key_pressed(egui::Key::ArrowLeft) {
+                    self.commit_floating_transform();
+                    self.is_playing = false;
+                    self.project.step_prev_frame();
+                    self.invalidate_full_canvas();
+                } else if i.key_pressed(egui::Key::Period) || i.key_pressed(egui::Key::ArrowRight) {
+                    self.commit_floating_transform();
+                    self.is_playing = false;
+                    self.project.step_next_frame();
+                    self.invalidate_full_canvas();
+                }
             }
         });
     }
@@ -451,7 +577,6 @@ impl LelesketchApp {
 
     fn sync_texture(&mut self, ctx: &egui::Context) {
         if self.floating_transform.is_some() {
-            // Composite with active floating transform on top of active layer
             let mut composite = self.project.render_underlay(!self.is_playing);
             for (idx, layer) in self
                 .project
@@ -549,7 +674,7 @@ impl LelesketchApp {
         }
     }
 
-    fn record_dirty(&mut self, rect: Option<DirtyRect>) {
+    pub(crate) fn record_dirty(&mut self, rect: Option<DirtyRect>) {
         if let Some(rect) = rect {
             self.pending_dirty = Some(match self.pending_dirty {
                 Some(prev) => prev.union(rect),
@@ -693,6 +818,23 @@ impl LelesketchApp {
                         ActiveTool::RectSelect | ActiveTool::LassoSelect => {
                             let has_sel = self.selection.is_some();
                             if ui
+                                .add(
+                                    egui::Button::new(self.t(TextKey::SelectAll))
+                                        .min_size(Vec2::new(0.0, 22.0)),
+                                )
+                                .clicked()
+                            {
+                                let sel = SelectionMask::from_rect(
+                                    0,
+                                    0,
+                                    self.project.width as i32 - 1,
+                                    self.project.height as i32 - 1,
+                                    self.project.width,
+                                    self.project.height,
+                                );
+                                self.set_selection(sel);
+                            }
+                            if ui
                                 .add_enabled(
                                     has_sel,
                                     egui::Button::new(self.t(TextKey::Copy))
@@ -730,8 +872,7 @@ impl LelesketchApp {
                                 )
                                 .clicked()
                             {
-                                self.selection = None;
-                                self.selection_outline.clear();
+                                self.clear_selection();
                             }
                         }
                         ActiveTool::Brush | ActiveTool::Eraser | ActiveTool::Ruler => {
@@ -739,7 +880,7 @@ impl LelesketchApp {
                             let op_txt = format!("{:.0}%", op_pct);
                             if scrub_bar(
                                 ui,
-                                Vec2::new(146.0, 22.0),
+                                Vec2::new(112.0, 22.0),
                                 self.t(TextKey::Opacity),
                                 &op_txt,
                                 &mut op_pct,
@@ -751,24 +892,45 @@ impl LelesketchApp {
                             let size_txt = format!("{:.0} px", self.brush.size);
                             scrub_bar(
                                 ui,
-                                Vec2::new(136.0, 22.0),
+                                Vec2::new(108.0, 22.0),
                                 self.t(TextKey::BrushSize),
                                 &size_txt,
                                 &mut self.brush.size,
                                 1.0..=96.0,
                             );
 
-                            let mut hard_pct = self.brush.hardness * 100.0;
-                            let hard_txt = format!("{:.0}%", hard_pct);
+                            let mut stab_pct = self.brush.smoothing * 100.0;
+                            let stab_txt = format!("{:.0}%", stab_pct);
                             if scrub_bar(
                                 ui,
-                                Vec2::new(136.0, 22.0),
-                                self.t(TextKey::Hardness),
-                                &hard_txt,
-                                &mut hard_pct,
-                                0.0..=100.0,
+                                Vec2::new(112.0, 22.0),
+                                self.t(TextKey::Stabilizer),
+                                &stab_txt,
+                                &mut stab_pct,
+                                0.0..=90.0,
                             ) {
-                                self.brush.hardness = (hard_pct / 100.0).clamp(0.0, 1.0);
+                                self.brush.smoothing = (stab_pct / 100.0).clamp(0.0, 0.9);
+                            }
+
+                            ui.separator();
+                            let p_txt = self.language.pressure_mode(self.brush.pressure_mode);
+                            egui::ComboBox::from_id_salt("pressure_mode_combo")
+                                .width(106.0)
+                                .selected_text(p_txt)
+                                .show_ui(ui, |ui| {
+                                    for mode in PressureMode::ALL {
+                                        ui.selectable_value(
+                                            &mut self.brush.pressure_mode,
+                                            mode,
+                                            self.language.pressure_mode(mode),
+                                        );
+                                    }
+                                });
+                            if self.brush.pressure_mode != PressureMode::Off {
+                                let p_size_txt = self.t(TextKey::PressureSize);
+                                let p_op_txt = self.t(TextKey::PressureOpacity);
+                                ui.toggle_value(&mut self.brush.pressure_size, p_size_txt);
+                                ui.toggle_value(&mut self.brush.pressure_opacity, p_op_txt);
                             }
                         }
                         ActiveTool::Bucket => {
@@ -776,7 +938,7 @@ impl LelesketchApp {
                             let tol_txt = format!("{:.0}", tol);
                             if scrub_bar(
                                 ui,
-                                Vec2::new(160.0, 22.0),
+                                Vec2::new(150.0, 22.0),
                                 self.t(TextKey::Tolerance),
                                 &tol_txt,
                                 &mut tol,
@@ -790,6 +952,17 @@ impl LelesketchApp {
                                 egui::RichText::new(self.t(TextKey::Eyedropper))
                                     .size(12.0)
                                     .color(TEXT_MUTED),
+                            );
+                        }
+                        ActiveTool::Text => {
+                            let font_txt = format!("{:.0} px", self.text_font_size);
+                            scrub_bar(
+                                ui,
+                                Vec2::new(130.0, 22.0),
+                                self.t(TextKey::FontSize),
+                                &font_txt,
+                                &mut self.text_font_size,
+                                10.0..=160.0,
                             );
                         }
                     }
@@ -832,6 +1005,34 @@ impl LelesketchApp {
                             self.project.onion_skin.enabled = !self.project.onion_skin.enabled;
                             self.invalidate_full_canvas();
                         }
+
+                        let my_tip = self.t(TextKey::MirrorY);
+                        if icon_button(
+                            ui,
+                            IconKind::MirrorY,
+                            22.0,
+                            self.project.symmetry.mirror_y,
+                            true,
+                            my_tip,
+                        )
+                        .clicked()
+                        {
+                            self.project.symmetry.mirror_y = !self.project.symmetry.mirror_y;
+                        }
+
+                        let mx_tip = self.t(TextKey::MirrorX);
+                        if icon_button(
+                            ui,
+                            IconKind::MirrorX,
+                            22.0,
+                            self.project.symmetry.mirror_x,
+                            true,
+                            mx_tip,
+                        )
+                        .clicked()
+                        {
+                            self.project.symmetry.mirror_x = !self.project.symmetry.mirror_x;
+                        }
                     });
                 });
             });
@@ -854,7 +1055,7 @@ impl LelesketchApp {
                             ActiveTool::MoveTransform,
                             IconKind::Move,
                             TextKey::MoveTransform,
-                            "V",
+                            "V / Ctrl+T",
                         ),
                         (
                             ActiveTool::RectSelect,
@@ -870,13 +1071,19 @@ impl LelesketchApp {
                         ),
                         (ActiveTool::Brush, IconKind::Brush, TextKey::Brush, "B"),
                         (ActiveTool::Eraser, IconKind::Eraser, TextKey::Eraser, "E"),
-                        (ActiveTool::Bucket, IconKind::Bucket, TextKey::Bucket, "G"),
+                        (
+                            ActiveTool::Bucket,
+                            IconKind::Bucket,
+                            TextKey::Bucket,
+                            "F / G",
+                        ),
                         (ActiveTool::Ruler, IconKind::Ruler, TextKey::Ruler, "L"),
+                        (ActiveTool::Text, IconKind::Text, TextKey::TextTool, "T"),
                         (
                             ActiveTool::Eyedropper,
                             IconKind::Eyedropper,
                             TextKey::Eyedropper,
-                            "I",
+                            "I / Alt",
                         ),
                     ];
                     for (idx, (tool, icon, label_key, key_hint)) in tools.iter().enumerate() {
@@ -954,6 +1161,7 @@ impl LelesketchApp {
                         ActiveTool::Bucket => self.t(TextKey::Bucket),
                         ActiveTool::Ruler => self.t(TextKey::Ruler),
                         ActiveTool::Eyedropper => self.t(TextKey::Eyedropper),
+                        ActiveTool::Text => self.t(TextKey::TextTool),
                     };
                     ui.label(
                         egui::RichText::new(format!(
@@ -996,6 +1204,8 @@ impl LelesketchApp {
     }
 
     fn render_canvas_viewport(&mut self, ui: &mut egui::Ui) {
+        let mut text_popover_geom: Option<(Rect, f32)> = None;
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(BG_CANVAS_SURROUND))
             .show(ui, |ui| {
@@ -1029,6 +1239,7 @@ impl LelesketchApp {
                 let draw_size = Vec2::new(canvas_w * scale, canvas_h * scale);
                 let canvas_rect =
                     Rect::from_center_size(viewport_rect.center() + self.pan, draw_size);
+                text_popover_geom = Some((canvas_rect, scale));
 
                 let to_screen = |cp: Pos2| -> Pos2 {
                     Pos2::new(
@@ -1059,41 +1270,76 @@ impl LelesketchApp {
                     egui::StrokeKind::Outside,
                 );
 
-                if !space_held {
+                // Right-click opens Krita-style Quick Pop-Up Palette
+                if response.secondary_clicked()
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    self.quick_popup_pos = Some(pos);
+                }
+
+                if !space_held && self.quick_popup_pos.is_none() {
                     self.handle_canvas_tool_input(ui, &response, canvas_rect, scale);
                 }
 
-                // Active selection overlay
-                if !self.selection_outline.is_empty() {
-                    let screen_pts: Vec<Pos2> = self
-                        .selection_outline
-                        .iter()
-                        .map(|&p| to_screen(p))
-                        .collect();
-                    ui.painter().add(egui::Shape::closed_line(
-                        screen_pts.clone(),
-                        Stroke::new(2.0, Color32::from_rgb(20, 24, 30)),
+                // Symmetry guide axes
+                if self.project.symmetry.mirror_x {
+                    let mid_x = canvas_rect.center().x;
+                    ui.painter().add(egui::Shape::dashed_line(
+                        &[
+                            Pos2::new(mid_x, canvas_rect.top()),
+                            Pos2::new(mid_x, canvas_rect.bottom()),
+                        ],
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(61, 174, 233, 130)),
+                        6.0,
+                        4.0,
                     ));
-                    ui.painter().add(egui::Shape::closed_line(
-                        screen_pts,
-                        Stroke::new(1.2, ACCENT_BLUE),
+                }
+                if self.project.symmetry.mirror_y {
+                    let mid_y = canvas_rect.center().y;
+                    ui.painter().add(egui::Shape::dashed_line(
+                        &[
+                            Pos2::new(canvas_rect.left(), mid_y),
+                            Pos2::new(canvas_rect.right(), mid_y),
+                        ],
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(61, 174, 233, 130)),
+                        6.0,
+                        4.0,
                     ));
+                }
+
+                // Animated Marching Ants selection outline
+                if !self.selection_segments.is_empty() {
+                    let phase = (ui.input(|i| i.time) * 28.0) as f32;
+                    paint_marching_ants(ui.painter(), &self.selection_segments, &to_screen, phase);
+                    ui.ctx().request_repaint_after(Duration::from_millis(80));
                 }
 
                 // Live marquee / lasso preview while dragging
                 if let (Some(a), Some(b)) = (self.rect_select_anchor, self.rect_select_current) {
                     let r = Rect::from_two_pos(to_screen(a), to_screen(b));
+                    ui.painter().rect_filled(
+                        r,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(61, 174, 233, 28),
+                    );
                     ui.painter().rect_stroke(
                         r,
                         0.0,
-                        Stroke::new(1.2, ACCENT_BLUE),
+                        Stroke::new(1.0, ACCENT_BLUE),
                         egui::StrokeKind::Outside,
                     );
                 }
                 if self.lasso_points.len() >= 2 {
                     let pts: Vec<Pos2> = self.lasso_points.iter().map(|&p| to_screen(p)).collect();
                     ui.painter()
-                        .add(egui::Shape::line(pts, Stroke::new(1.4, ACCENT_BLUE)));
+                        .add(egui::Shape::line(pts, Stroke::new(1.2, Color32::BLACK)));
+                    let pts2: Vec<Pos2> = self.lasso_points.iter().map(|&p| to_screen(p)).collect();
+                    ui.painter().add(egui::Shape::dashed_line(
+                        &pts2,
+                        Stroke::new(1.2, Color32::WHITE),
+                        5.0,
+                        4.0,
+                    ));
                 }
 
                 // Floating transform bounding box + handles
@@ -1145,6 +1391,11 @@ impl LelesketchApp {
                     );
                 }
             });
+
+        if let Some((canvas_rect, scale)) = text_popover_geom {
+            self.render_text_popover(ui.ctx(), canvas_rect, scale);
+        }
+        self.render_canvas_popup(ui.ctx());
     }
 
     fn handle_canvas_tool_input(
@@ -1174,10 +1425,12 @@ impl LelesketchApp {
             )
         };
 
-        let (primary_down, samples, released) = ui.input(|i| {
+        let (primary_down, alt_held, now, samples, released) = ui.input(|i| {
             let down = i.pointer.primary_down();
+            let alt = i.modifiers.alt;
+            let now = i.time;
             let mut released = i.pointer.primary_released();
-            let mut points = Vec::new();
+            let mut points: Vec<(Pos2, Option<f32>)> = Vec::new();
             for event in &i.raw.events {
                 match event {
                     egui::Event::PointerButton {
@@ -1185,26 +1438,34 @@ impl LelesketchApp {
                         button: egui::PointerButton::Primary,
                         pressed: true,
                         ..
-                    } => points.push(*pos),
+                    } => points.push((*pos, None)),
                     egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
                         pressed: false,
                         ..
                     } => {
-                        points.push(*pos);
+                        points.push((*pos, None));
                         released = true;
                     }
-                    egui::Event::PointerMoved(pos) => points.push(*pos),
+                    egui::Event::PointerMoved(pos) => points.push((*pos, None)),
+                    egui::Event::Touch {
+                        pos, force, phase, ..
+                    } => {
+                        if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
+                            released = true;
+                        }
+                        points.push((*pos, *force));
+                    }
                     _ => {}
                 }
             }
             if points.is_empty()
                 && let Some(pos) = i.pointer.interact_pos()
             {
-                points.push(pos);
+                points.push((pos, None));
             }
-            (down, points, released)
+            (down, alt, now, points, released)
         });
 
         let pressed_inside = response.is_pointer_button_down_on()
@@ -1212,6 +1473,23 @@ impl LelesketchApp {
             && response
                 .interact_pointer_pos()
                 .is_some_and(|p| canvas_rect.contains(p));
+
+        // Krita-style Alt+Click quick eyedropper while using any painting tool
+        if alt_held
+            && (pressed_inside || response.clicked())
+            && let Some(pos) = response.interact_pointer_pos()
+            && canvas_rect.contains(pos)
+        {
+            let cp = to_canvas(pos);
+            let px = (cp.x.floor() as i32).clamp(0, self.project.width as i32 - 1) as u32;
+            let py = (cp.y.floor() as i32).clamp(0, self.project.height as i32 - 1) as u32;
+            if let Some(composite) = &self.composite_cache
+                && let Some(picked) = composite.pixel(px, py)
+            {
+                self.set_fg_color(picked);
+            }
+            return;
+        }
 
         match self.tool {
             ActiveTool::MoveTransform => {
@@ -1244,7 +1522,7 @@ impl LelesketchApp {
                     }
 
                     if let Some((mode, prev_cp)) = self.transform_drag
-                        && let Some(sp) = samples.last().copied()
+                        && let Some((sp, _)) = samples.last().copied()
                     {
                         let cur_cp = to_canvas(sp);
                         match mode {
@@ -1289,7 +1567,7 @@ impl LelesketchApp {
                     self.rect_select_current = Some(cp);
                 }
                 if self.rect_select_anchor.is_some()
-                    && let Some(sp) = samples.last().copied()
+                    && let Some((sp, _)) = samples.last().copied()
                 {
                     self.rect_select_current = Some(to_canvas(sp));
                 }
@@ -1307,21 +1585,7 @@ impl LelesketchApp {
                         self.project.width,
                         self.project.height,
                     );
-                    if let Some(s) = &sel {
-                        let x0 = s.bounds.x as f32;
-                        let y0 = s.bounds.y as f32;
-                        let x1 = (s.bounds.x + s.bounds.width) as f32;
-                        let y1 = (s.bounds.y + s.bounds.height) as f32;
-                        self.selection_outline = vec![
-                            Pos2::new(x0, y0),
-                            Pos2::new(x1, y0),
-                            Pos2::new(x1, y1),
-                            Pos2::new(x0, y1),
-                        ];
-                    } else {
-                        self.selection_outline.clear();
-                    }
-                    self.selection = sel;
+                    self.set_selection(sel);
                 }
             }
             ActiveTool::LassoSelect => {
@@ -1332,7 +1596,7 @@ impl LelesketchApp {
                     self.lasso_points.push(to_canvas(sp));
                 }
                 if !self.lasso_points.is_empty() {
-                    for sp in samples {
+                    for (sp, _) in samples {
                         let cp = to_canvas(sp);
                         if self
                             .lasso_points
@@ -1348,13 +1612,8 @@ impl LelesketchApp {
                         self.lasso_points.iter().map(|p| (p.x, p.y)).collect();
                     let sel =
                         SelectionMask::from_polygon(&pts, self.project.width, self.project.height);
-                    if sel.is_some() {
-                        self.selection_outline = std::mem::take(&mut self.lasso_points);
-                    } else {
-                        self.lasso_points.clear();
-                        self.selection_outline.clear();
-                    }
-                    self.selection = sel;
+                    self.lasso_points.clear();
+                    self.set_selection(sel);
                 }
             }
             ActiveTool::Brush | ActiveTool::Eraser => {
@@ -1371,12 +1630,43 @@ impl LelesketchApp {
                         self.is_drawing = true;
                         self.stroke_p0 = None;
                         self.stroke_p1 = None;
+                        self.stabilizer_pos = None;
+                        self.smoothed_pressure = 0.85;
+                        self.last_sample_time = now;
+                        self.last_sample_screen = None;
                     }
                 }
 
                 if self.is_drawing {
-                    for screen_pos in samples {
-                        let p2 = to_canvas(screen_pos);
+                    let dt = (now - self.last_sample_time).max(0.004) as f32;
+                    for (screen_pos, stylus_force) in samples {
+                        // Compute target pressure based on selected PressureMode
+                        let target_pressure = match self.brush.pressure_mode {
+                            PressureMode::Off => 1.0,
+                            PressureMode::Pen => stylus_force.unwrap_or(1.0),
+                            PressureMode::Velocity => {
+                                velocity_pressure(self.last_sample_screen, screen_pos, dt)
+                            }
+                            PressureMode::Auto => stylus_force.unwrap_or_else(|| {
+                                velocity_pressure(self.last_sample_screen, screen_pos, dt)
+                            }),
+                        };
+                        self.smoothed_pressure =
+                            self.smoothed_pressure * 0.65 + target_pressure.clamp(0.08, 1.0) * 0.35;
+                        self.last_sample_screen = Some(screen_pos);
+                        self.last_sample_time = now;
+
+                        let raw_cp = to_canvas(screen_pos);
+                        // Stabilizer weighted smoothing
+                        let alpha = (1.0 - self.brush.smoothing).clamp(0.08, 1.0);
+                        let p2 = match self.stabilizer_pos {
+                            Some(prev_s) => prev_s.lerp(raw_cp, alpha),
+                            None => raw_cp,
+                        };
+                        self.stabilizer_pos = Some(p2);
+
+                        let dab_brush = self.brush.with_pressure(self.smoothed_pressure);
+
                         match (self.stroke_p0, self.stroke_p1) {
                             (None, _) => {
                                 let dirty = self.project.draw_stroke_segment(
@@ -1384,7 +1674,7 @@ impl LelesketchApp {
                                     p2.y,
                                     p2.x,
                                     p2.y,
-                                    &self.brush,
+                                    &dab_brush,
                                     self.selection.as_ref(),
                                 );
                                 self.record_dirty(dirty);
@@ -1397,7 +1687,7 @@ impl LelesketchApp {
                                     p0.y,
                                     mid.x,
                                     mid.y,
-                                    &self.brush,
+                                    &dab_brush,
                                     self.selection.as_ref(),
                                 );
                                 self.record_dirty(dirty);
@@ -1423,7 +1713,7 @@ impl LelesketchApp {
                                         prev.y,
                                         pt.x,
                                         pt.y,
-                                        &self.brush,
+                                        &dab_brush,
                                         self.selection.as_ref(),
                                     );
                                     self.record_dirty(dirty);
@@ -1450,7 +1740,7 @@ impl LelesketchApp {
                     self.ruler_current = Some(cp);
                 }
                 if self.ruler_anchor.is_some()
-                    && let Some(pos) = samples.last().copied()
+                    && let Some((pos, _)) = samples.last().copied()
                 {
                     self.ruler_current = Some(to_canvas(pos));
                 }
@@ -1517,6 +1807,58 @@ impl LelesketchApp {
                     }
                 }
             }
+            ActiveTool::Text => {
+                if response.clicked()
+                    && let Some(pos) = response.interact_pointer_pos()
+                    && canvas_rect.contains(pos)
+                {
+                    self.text_anchor = Some(to_canvas(pos));
+                    self.text_draft.clear();
+                }
+            }
+        }
+    }
+}
+
+fn velocity_pressure(prev: Option<Pos2>, cur: Pos2, dt: f32) -> f32 {
+    let Some(p0) = prev else {
+        return 0.85;
+    };
+    let speed = p0.distance(cur) / dt.max(0.004);
+    // Slow strokes -> near 1.0, fast strokes taper smoothly down toward 0.25
+    (1.0 - (speed / 2200.0).clamp(0.0, 0.75)).clamp(0.22, 1.0)
+}
+
+fn paint_marching_ants(
+    painter: &egui::Painter,
+    segments: &[BoundarySegment],
+    to_screen: &dyn Fn(Pos2) -> Pos2,
+    phase: f32,
+) {
+    const DASH_LEN: f32 = 5.0;
+    const PERIOD: f32 = 10.0;
+    for &((x0, y0), (x1, y1)) in segments {
+        let a = to_screen(Pos2::new(x0 as f32, y0 as f32));
+        let b = to_screen(Pos2::new(x1 as f32, y1 as f32));
+        painter.line_segment([a, b], Stroke::new(1.1, Color32::BLACK));
+
+        let total = a.distance(b);
+        if total < 0.5 {
+            continue;
+        }
+        let dir = (b - a) / total;
+        let offset = phase % PERIOD;
+        let mut d = -offset;
+        while d < total {
+            let s0 = d.max(0.0);
+            let s1 = (d + DASH_LEN).min(total);
+            if s1 > s0 {
+                painter.line_segment(
+                    [a + dir * s0, a + dir * s1],
+                    Stroke::new(1.1, Color32::WHITE),
+                );
+            }
+            d += PERIOD;
         }
     }
 }

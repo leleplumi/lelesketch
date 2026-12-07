@@ -133,6 +133,56 @@ impl SelectionMask {
         self.mask[(y as usize) * (self.width as usize) + (x as usize)]
     }
 
+    /// Extracts merged pixel-boundary segments `((x0, y0), (x1, y1))` for marching-ants rendering.
+    #[must_use]
+    pub fn boundary_segments(&self) -> Vec<((u32, u32), (u32, u32))> {
+        let mut segments = Vec::new();
+        let x0 = self.bounds.x;
+        let y0 = self.bounds.y;
+        let x1 = (x0 + self.bounds.width).min(self.width);
+        let y1 = (y0 + self.bounds.height).min(self.height);
+
+        // Horizontal boundary edges
+        for y in y0..=y1 {
+            let mut run_start: Option<u32> = None;
+            for x in x0..x1 {
+                let above = y > 0 && self.contains(x, y - 1);
+                let below = y < self.height && self.contains(x, y);
+                if above != below {
+                    if run_start.is_none() {
+                        run_start = Some(x);
+                    }
+                } else if let Some(sx) = run_start.take() {
+                    segments.push(((sx, y), (x, y)));
+                }
+            }
+            if let Some(sx) = run_start {
+                segments.push(((sx, y), (x1, y)));
+            }
+        }
+
+        // Vertical boundary edges
+        for x in x0..=x1 {
+            let mut run_start: Option<u32> = None;
+            for y in y0..y1 {
+                let left = x > 0 && self.contains(x - 1, y);
+                let right = x < self.width && self.contains(x, y);
+                if left != right {
+                    if run_start.is_none() {
+                        run_start = Some(y);
+                    }
+                } else if let Some(sy) = run_start.take() {
+                    segments.push(((x, sy), (x, y)));
+                }
+            }
+            if let Some(sy) = run_start {
+                segments.push(((x, sy), (x, y1)));
+            }
+        }
+
+        segments
+    }
+
     /// Copies the selected pixels into a tight buffer matching `self.bounds`.
     #[must_use]
     pub fn copy_from(&self, src: &CanvasBuffer) -> Option<CanvasBuffer> {
@@ -353,5 +403,12 @@ mod tests {
         let moved = buf.pixel(9, 9).unwrap();
         assert_eq!(moved.r, 255);
         assert!(moved.a > 200);
+    }
+
+    #[test]
+    fn rect_selection_extracts_four_boundary_edges() {
+        let sel = SelectionMask::from_rect(2, 2, 6, 6, 12, 12).expect("rect sel");
+        let segs = sel.boundary_segments();
+        assert_eq!(segs.len(), 4);
     }
 }

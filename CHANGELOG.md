@@ -19,6 +19,9 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Timeline `LayerTrack` architecture with sparse per-frame cels and held-cel resolution, multi-track dope-sheet timeline UI, and `+ Keyframe` insertion.
 - Layer editing controls: `BlendMode` (`Normal`, `Multiply`, `Screen`, `Overlay`, `Add`), `Alpha Lock`, `Lock`, double-click rename, `Merge Down`, and `Flip H/V`.
 - Interactive tools: `Move / Transform (V)` with corner scale, rotation handle, and H/V flip; `Rect Select (M)` and `Lasso Select (Q)` with `Ctrl+C`/`Ctrl+X`/`Ctrl+V`/`Delete`/`Esc` and selection-clipped painting/flood-fill.
+- Selection UX & QOL: animated Marching Ants contour extracted from `SelectionMask`, `Ctrl+A` / `Ctrl+D` / `Ctrl+Shift+A` / `Ctrl+T` / `[` `]` / `,` `.` / `Alt+Click` Krita-style shortcuts, and copy/cut/paste working with or without an active selection.
+- Right-click Quick Pop-Up Palette on canvas (color swatches, presets, Size/Opacity/Stabilizer bars, Mirror X/Y, Flip H/V, Copy/Cut/Paste/Deselect) plus right-click context menus on Layers and Timeline cells.
+- Phase 2 drawing & stylus features: live X/Y Symmetry mirror guides, adjustable Brush Stabilizer (`0%..90%`), toggleable `PressureMode` (`Auto` Windows Ink `WM_POINTER` / Velocity, `Stylus Pen`, `Velocity`, `Off`) with Size/Opacity modulation, and anti-aliased `Text` tool (`T`) via `ab_glyph`.
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed

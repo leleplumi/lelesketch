@@ -172,6 +172,27 @@ impl BrushPreset {
     }
 }
 
+/// Source of brush pressure modulation (Windows Ink stylus, mouse velocity, or both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PressureMode {
+    Off,
+    Pen,
+    Velocity,
+    #[default]
+    Auto,
+}
+
+impl PressureMode {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Pen, Self::Velocity, Self::Off];
+}
+
+/// Live canvas mirror/symmetry axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SymmetrySettings {
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+}
+
 /// Parameters controlling raster brush dabs and stroke interpolation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BrushSettings {
@@ -183,6 +204,11 @@ pub struct BrushSettings {
     pub opacity: f32,
     /// Edge softness falloff (`0.0` = soft, `1.0` = hard).
     pub hardness: f32,
+    /// Stabilizer smoothing factor (`0.0` = raw, `0.9` = strong).
+    pub smoothing: f32,
+    pub pressure_mode: PressureMode,
+    pub pressure_size: bool,
+    pub pressure_opacity: bool,
 }
 
 impl Default for BrushSettings {
@@ -193,7 +219,28 @@ impl Default for BrushSettings {
             size: 6.0,
             opacity: 1.0,
             hardness: 0.85,
+            smoothing: 0.25,
+            pressure_mode: PressureMode::Auto,
+            pressure_size: true,
+            pressure_opacity: false,
         }
+    }
+}
+
+impl BrushSettings {
+    /// Returns a dab-adjusted copy scaled by normalized pressure `0.0..=1.0`.
+    #[must_use]
+    pub fn with_pressure(mut self, pressure: f32) -> Self {
+        let p = pressure.clamp(0.08, 1.0);
+        if self.pressure_mode != PressureMode::Off {
+            if self.pressure_size {
+                self.size = (self.size * (0.20 + 0.80 * p)).max(1.0);
+            }
+            if self.pressure_opacity {
+                self.opacity = (self.opacity * (0.25 + 0.75 * p)).clamp(0.03, 1.0);
+            }
+        }
+        self
     }
 }
 
@@ -807,6 +854,7 @@ mod tests {
             size: 6.0,
             opacity: 1.0,
             hardness: 1.0,
+            ..BrushSettings::default()
         };
         let dirty = buf
             .draw_stroke_segment((8.0, 16.0), (24.0, 16.0), &brush, false, None)
@@ -870,6 +918,7 @@ mod tests {
             size: 1.0,
             opacity: 1.0,
             hardness: 1.0,
+            ..BrushSettings::default()
         };
         buf.draw_stroke_segment((2.5, 2.5), (7.5, 2.5), &border, false, None);
         buf.draw_stroke_segment((7.5, 2.5), (7.5, 7.5), &border, false, None);

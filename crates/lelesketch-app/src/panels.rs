@@ -289,6 +289,88 @@ impl LelesketchApp {
                                             new_active = Some(idx);
                                         }
                                     }
+
+                                    let mut ctx_action: Option<u8> = None;
+                                    row_resp.context_menu(|ui| {
+                                        if ui.button(self.language.text(TextKey::Rename)).clicked()
+                                        {
+                                            ctx_action = Some(1);
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(self.language.text(TextKey::DuplicateLayer))
+                                            .clicked()
+                                        {
+                                            ctx_action = Some(2);
+                                            ui.close();
+                                        }
+                                        if idx > 0
+                                            && ui
+                                                .button(self.language.text(TextKey::MergeDown))
+                                                .clicked()
+                                        {
+                                            ctx_action = Some(3);
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(self.language.text(TextKey::ClearLayer))
+                                            .clicked()
+                                        {
+                                            ctx_action = Some(4);
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(self.language.text(TextKey::FlipHorizontal))
+                                            .clicked()
+                                        {
+                                            ctx_action = Some(5);
+                                            ui.close();
+                                        }
+                                        if layer_count > 1
+                                            && ui
+                                                .button(self.language.text(TextKey::DeleteLayer))
+                                                .clicked()
+                                        {
+                                            ctx_action = Some(6);
+                                            ui.close();
+                                        }
+                                    });
+                                    if let Some(action) = ctx_action {
+                                        self.project.active_layer = idx;
+                                        match action {
+                                            1 => start_rename = Some(idx),
+                                            2 => {
+                                                self.project.duplicate_active_layer();
+                                                toggled_vis = true;
+                                            }
+                                            3 => {
+                                                if self.project.merge_active_layer_down() {
+                                                    self.history.clear();
+                                                    toggled_vis = true;
+                                                }
+                                            }
+                                            4 => {
+                                                if let Some(delta) = self.project.clear_active_cel()
+                                                {
+                                                    self.history.push(delta);
+                                                    toggled_vis = true;
+                                                }
+                                            }
+                                            5 => {
+                                                if let Some(delta) =
+                                                    self.project.flip_active_cel(true)
+                                                {
+                                                    self.history.push(delta);
+                                                    toggled_vis = true;
+                                                }
+                                            }
+                                            6 => {
+                                                self.project.delete_active_layer();
+                                                toggled_vis = true;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
                                 }
                             });
                     });
@@ -814,7 +896,7 @@ impl LelesketchApp {
                                             );
                                         }
 
-                                        if resp.clicked()
+                                        if (resp.clicked() || resp.secondary_clicked())
                                             && let Some(pos) = resp.interact_pointer_pos()
                                             && cell_rect.contains(pos)
                                         {
@@ -830,6 +912,38 @@ impl LelesketchApp {
                                     self.project.active_frame = f_idx;
                                     self.invalidate_full_canvas();
                                 }
+
+                                resp.context_menu(|ui| {
+                                    if ui.button(self.t(TextKey::NewKeyframe)).clicked() {
+                                        self.project.insert_blank_keyframe();
+                                        self.invalidate_full_canvas();
+                                        ui.close();
+                                    }
+                                    if ui.button(self.t(TextKey::AddFrame)).clicked() {
+                                        self.project.add_frame_after_active();
+                                        self.invalidate_full_canvas();
+                                        ui.close();
+                                    }
+                                    if ui.button(self.t(TextKey::DuplicateFrame)).clicked() {
+                                        self.project.duplicate_active_frame();
+                                        self.invalidate_full_canvas();
+                                        ui.close();
+                                    }
+                                    if ui.button(self.t(TextKey::ClearLayer)).clicked() {
+                                        if let Some(delta) = self.project.clear_active_cel() {
+                                            self.history.push(delta);
+                                            self.invalidate_full_canvas();
+                                        }
+                                        ui.close();
+                                    }
+                                    if self.project.frame_count() > 1
+                                        && ui.button(self.t(TextKey::DeleteFrame)).clicked()
+                                    {
+                                        self.project.delete_active_frame();
+                                        self.invalidate_full_canvas();
+                                        ui.close();
+                                    }
+                                });
                             });
                     });
             });

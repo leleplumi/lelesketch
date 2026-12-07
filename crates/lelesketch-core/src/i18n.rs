@@ -1,6 +1,6 @@
 //! Runtime localization catalog supporting English (`en`) and Portuguese (`pt-BR`).
 
-use crate::canvas::BlendMode;
+use crate::canvas::{BlendMode, PressureMode};
 
 /// Supported UI languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,6 +43,21 @@ impl Language {
             (Self::PtBr, BlendMode::Overlay) => "Sobrepor",
             (Self::En, BlendMode::Add) => "Add",
             (Self::PtBr, BlendMode::Add) => "Adicionar",
+        }
+    }
+
+    /// Localized name for a [`PressureMode`].
+    #[must_use]
+    pub const fn pressure_mode(self, mode: PressureMode) -> &'static str {
+        match (self, mode) {
+            (Self::En, PressureMode::Auto) => "Auto (Pen/Vel)",
+            (Self::PtBr, PressureMode::Auto) => "Auto (Caneta/Vel)",
+            (Self::En, PressureMode::Pen) => "Stylus Pen",
+            (Self::PtBr, PressureMode::Pen) => "Caneta",
+            (Self::En, PressureMode::Velocity) => "Velocity",
+            (Self::PtBr, PressureMode::Velocity) => "Velocidade",
+            (Self::En, PressureMode::Off) => "Off",
+            (Self::PtBr, PressureMode::Off) => "Desligada",
         }
     }
 
@@ -220,6 +235,42 @@ impl Language {
 
             (Self::En, TextKey::Paste) => "Paste",
             (Self::PtBr, TextKey::Paste) => "Colar",
+
+            (Self::En, TextKey::TextTool) => "Text",
+            (Self::PtBr, TextKey::TextTool) => "Texto",
+
+            (Self::En, TextKey::MirrorX) => "Mirror X",
+            (Self::PtBr, TextKey::MirrorX) => "Espelhar X",
+
+            (Self::En, TextKey::MirrorY) => "Mirror Y",
+            (Self::PtBr, TextKey::MirrorY) => "Espelhar Y",
+
+            (Self::En, TextKey::Stabilizer) => "Stabilizer",
+            (Self::PtBr, TextKey::Stabilizer) => "Estabilizador",
+
+            (Self::En, TextKey::Pressure) => "Pressure",
+            (Self::PtBr, TextKey::Pressure) => "Pressão",
+
+            (Self::En, TextKey::PressureSize) => "P.Size",
+            (Self::PtBr, TextKey::PressureSize) => "P.Tam",
+
+            (Self::En, TextKey::PressureOpacity) => "P.Opacity",
+            (Self::PtBr, TextKey::PressureOpacity) => "P.Opac",
+
+            (Self::En, TextKey::FontSize) => "Font Size",
+            (Self::PtBr, TextKey::FontSize) => "Fonte",
+
+            (Self::En, TextKey::TextInputLabel) => "Type text...",
+            (Self::PtBr, TextKey::TextInputLabel) => "Digite o texto...",
+
+            (Self::En, TextKey::Rename) => "Rename",
+            (Self::PtBr, TextKey::Rename) => "Renomear",
+
+            (Self::En, TextKey::QuickPalette) => "Quick Palette",
+            (Self::PtBr, TextKey::QuickPalette) => "Paleta Rápida",
+
+            (Self::En, TextKey::SelectAll) => "Select All",
+            (Self::PtBr, TextKey::SelectAll) => "Selecionar Tudo",
         }
     }
 }
@@ -284,6 +335,18 @@ pub enum TextKey {
     Copy,
     Cut,
     Paste,
+    TextTool,
+    MirrorX,
+    MirrorY,
+    Stabilizer,
+    Pressure,
+    PressureSize,
+    PressureOpacity,
+    FontSize,
+    TextInputLabel,
+    Rename,
+    QuickPalette,
+    SelectAll,
 }
 
 #[cfg(test)]

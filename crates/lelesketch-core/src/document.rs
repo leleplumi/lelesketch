@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::canvas::{BlendMode, BrushSettings, CanvasBuffer, DirtyRect, Rgba};
+use crate::canvas::{BlendMode, BrushSettings, CanvasBuffer, DirtyRect, Rgba, SymmetrySettings};
 use crate::history::PixelDelta;
 use crate::selection::SelectionMask;
+use crate::text::{TextStamp, rasterize_text};
 
 /// Onion-skinning configuration for previewing adjacent frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +119,7 @@ pub struct Project {
     pub fps: f32,
     pub background: Rgba,
     pub onion_skin: OnionSkinSettings,
+    pub symmetry: SymmetrySettings,
     pub frame_holds: Vec<u32>,
     pub layers: Vec<LayerTrack>,
     pub active_frame: usize,
@@ -135,6 +137,7 @@ impl Project {
             fps: 12.0,
             background: Rgba::WHITE,
             onion_skin: OnionSkinSettings::default(),
+            symmetry: SymmetrySettings::default(),
             frame_holds: vec![1],
             layers: vec![LayerTrack::new(1, "Layer 1", width, height)],
             active_frame: 0,
@@ -440,7 +443,7 @@ impl Project {
         true
     }
 
-    /// Paints a stroke segment onto the active cel, respecting visibility, lock, alpha lock, and selection.
+    /// Paints a stroke segment onto the active cel, mirroring across active symmetry axes.
     pub fn draw_stroke_segment(
         &mut self,
         x0: f32,
@@ -452,6 +455,9 @@ impl Project {
     ) -> Option<DirtyRect> {
         let w = self.width;
         let h = self.height;
+        let wf = w as f32;
+        let hf = h as f32;
+        let sym = self.symmetry;
         let frame_idx = self.active_frame;
         let layer = self.layers.get_mut(self.active_layer)?;
         if !layer.visible || layer.locked {
@@ -459,7 +465,77 @@ impl Project {
         }
         let alpha_lock = layer.alpha_lock;
         let cel = layer.ensure_cel_mut(frame_idx, w, h);
-        cel.draw_stroke_segment((x0, y0), (x1, y1), brush, alpha_lock, selection)
+
+        let mut dirty = cel.draw_stroke_segment((x0, y0), (x1, y1), brush, alpha_lock, selection);
+        let mut combine = |rect: Option<DirtyRect>| {
+            if let Some(r) = rect {
+                dirty = Some(match dirty {
+                    Some(prev) => prev.union(r),
+                    None => r,
+                });
+            }
+        };
+
+        if sym.mirror_x {
+            combine(cel.draw_stroke_segment(
+                (wf - x0, y0),
+                (wf - x1, y1),
+                brush,
+                alpha_lock,
+                selection,
+            ));
+        }
+        if sym.mirror_y {
+            combine(cel.draw_stroke_segment(
+                (x0, hf - y0),
+                (x1, hf - y1),
+                brush,
+                alpha_lock,
+                selection,
+            ));
+        }
+        if sym.mirror_x && sym.mirror_y {
+            combine(cel.draw_stroke_segment(
+                (wf - x0, hf - y0),
+                (wf - x1, hf - y1),
+                brush,
+                alpha_lock,
+                selection,
+            ));
+        }
+
+        dirty
+    }
+
+    /// Rasterizes text onto the active cel and returns a reversible [`PixelDelta`].
+    pub fn stamp_text_active_cel(
+        &mut self,
+        stamp: &TextStamp<'_>,
+        selection: Option<&SelectionMask>,
+    ) -> Option<PixelDelta> {
+        let w = self.width;
+        let h = self.height;
+        let frame_idx = self.active_frame;
+        let layer = self.layers.get_mut(self.active_layer)?;
+        if !layer.visible || layer.locked {
+            return None;
+        }
+        let layer_id = layer.id;
+        let alpha_lock = layer.alpha_lock;
+        let cel = layer.ensure_cel_mut(frame_idx, w, h);
+        let snapshot = cel.clone();
+        let rect = rasterize_text(cel, stamp, alpha_lock, selection)?;
+        let mut before_rgba = Vec::new();
+        let mut after_rgba = Vec::new();
+        snapshot.write_region_rgba(rect, &mut before_rgba);
+        cel.write_region_rgba(rect, &mut after_rgba);
+        Some(PixelDelta {
+            layer_id,
+            frame_idx,
+            rect,
+            before_rgba,
+            after_rgba,
+        })
     }
 
     /// Advances `active_frame` by one step, wrapping around at the end.
@@ -628,5 +704,23 @@ mod tests {
             .pixel(0, 0)
             .unwrap();
         assert!(px.r < 110);
+    }
+
+    #[test]
+    fn symmetry_mirrors_strokes_across_axes() {
+        let mut project = Project::new(20, 20);
+        project.symmetry.mirror_x = true;
+        project.symmetry.mirror_y = true;
+        let brush = BrushSettings {
+            size: 2.0,
+            hardness: 1.0,
+            ..BrushSettings::default()
+        };
+        project.draw_stroke_segment(4.0, 4.0, 4.0, 4.0, &brush, None);
+        let cel = project.active_cel_ref().unwrap();
+        assert!(cel.pixel(4, 4).unwrap().a > 0);
+        assert!(cel.pixel(15, 4).unwrap().a > 0);
+        assert!(cel.pixel(4, 15).unwrap().a > 0);
+        assert!(cel.pixel(15, 15).unwrap().a > 0);
     }
 }

@@ -18,6 +18,9 @@ pub enum IconKind {
     Bucket,
     Ruler,
     Eyedropper,
+    Text,
+    MirrorX,
+    MirrorY,
     FitView,
     Undo,
     Redo,
@@ -274,6 +277,70 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 ],
                 stroke,
             );
+        }
+        IconKind::Text => {
+            let top = rect.top() + h * 0.18;
+            let bot = rect.bottom() - h * 0.16;
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left() + w * 0.18, top),
+                    Pos2::new(rect.right() - w * 0.18, top),
+                ],
+                Stroke::new(2.0, color),
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, top), Pos2::new(c.x, bot)],
+                Stroke::new(2.0, color),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.16, bot),
+                    Pos2::new(c.x + w * 0.16, bot),
+                ],
+                stroke,
+            );
+        }
+        IconKind::MirrorX => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, rect.top() + h * 0.1),
+                    Pos2::new(c.x, rect.bottom() - h * 0.1),
+                ],
+                Stroke::new(1.2, ACCENT_BLUE),
+            );
+            let left_tri = vec![
+                Pos2::new(c.x - w * 0.12, c.y),
+                Pos2::new(rect.left() + w * 0.14, c.y - h * 0.24),
+                Pos2::new(rect.left() + w * 0.14, c.y + h * 0.24),
+            ];
+            let right_tri = vec![
+                Pos2::new(c.x + w * 0.12, c.y),
+                Pos2::new(rect.right() - w * 0.14, c.y - h * 0.24),
+                Pos2::new(rect.right() - w * 0.14, c.y + h * 0.24),
+            ];
+            painter.add(egui::Shape::convex_polygon(left_tri, color, Stroke::NONE));
+            painter.add(egui::Shape::closed_line(right_tri, stroke));
+        }
+        IconKind::MirrorY => {
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left() + w * 0.1, c.y),
+                    Pos2::new(rect.right() - w * 0.1, c.y),
+                ],
+                Stroke::new(1.2, ACCENT_BLUE),
+            );
+            let top_tri = vec![
+                Pos2::new(c.x, c.y - h * 0.12),
+                Pos2::new(c.x - w * 0.24, rect.top() + h * 0.14),
+                Pos2::new(c.x + w * 0.24, rect.top() + h * 0.14),
+            ];
+            let bot_tri = vec![
+                Pos2::new(c.x, c.y + h * 0.12),
+                Pos2::new(c.x - w * 0.24, rect.bottom() - h * 0.14),
+                Pos2::new(c.x + w * 0.24, rect.bottom() - h * 0.14),
+            ];
+            painter.add(egui::Shape::convex_polygon(top_tri, color, Stroke::NONE));
+            painter.add(egui::Shape::closed_line(bot_tri, stroke));
         }
         IconKind::FitView => {
             let d = w * 0.24;

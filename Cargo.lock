@@ -1701,6 +1701,9 @@ dependencies = [
 [[package]]
 name = "lelesketch-core"
 version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+]
 
 [[package]]
 name = "libc"
