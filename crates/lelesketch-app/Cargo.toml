@@ -10,3 +10,4 @@ description = "2D raster frame-by-frame animation and sketching app"
 lelesketch-core = { path = "../lelesketch-core" }
 eframe = "0.38.0"
 egui = "0.38.0"
+discord-rich-presence = "1.1.0"

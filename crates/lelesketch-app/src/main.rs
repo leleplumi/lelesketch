@@ -4,6 +4,7 @@ mod color_wheel;
 mod icons;
 mod panels;
 mod popup;
+mod presence;
 mod theme;
 
 use std::time::Duration;
@@ -107,6 +108,7 @@ pub(crate) struct LelesketchApp {
     smoothed_pressure: f32,
     last_sample_time: f64,
     last_sample_screen: Option<Pos2>,
+    _presence: presence::DiscordPresence,
     zoom: f32,
     pan: Vec2,
 }
@@ -172,6 +174,7 @@ impl LelesketchApp {
             smoothed_pressure: 1.0,
             last_sample_time: 0.0,
             last_sample_screen: None,
+            _presence: presence::DiscordPresence::start(),
             zoom: 1.0,
             pan: Vec2::ZERO,
         }

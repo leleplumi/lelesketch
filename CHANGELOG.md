@@ -22,6 +22,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Selection UX & QOL: animated Marching Ants contour extracted from `SelectionMask`, `Ctrl+A` / `Ctrl+D` / `Ctrl+Shift+A` / `Ctrl+T` / `[` `]` / `,` `.` / `Alt+Click` Krita-style shortcuts, and copy/cut/paste working with or without an active selection.
 - Right-click Quick Pop-Up Palette on canvas (color swatches, presets, Size/Opacity/Stabilizer bars, Mirror X/Y, Flip H/V, Copy/Cut/Paste/Deselect) plus right-click context menus on Layers and Timeline cells.
 - Phase 2 drawing & stylus features: live X/Y Symmetry mirror guides, adjustable Brush Stabilizer (`0%..90%`), toggleable `PressureMode` (`Auto` Windows Ink `WM_POINTER` / Velocity, `Stylus Pen`, `Velocity`, `Off`) with Size/Opacity modulation, and anti-aliased `Text` tool (`T`) via `ab_glyph`.
+- Non-blocking background Discord Rich Presence integration (`presence.rs`, App ID `1579549148821200998`) showing elapsed session time while `lelesketch` is open.
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed
