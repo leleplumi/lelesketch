@@ -271,6 +271,64 @@ impl Language {
 
             (Self::En, TextKey::SelectAll) => "Select All",
             (Self::PtBr, TextKey::SelectAll) => "Selecionar Tudo",
+
+            (Self::En, TextKey::Settings) => "Settings",
+            (Self::PtBr, TextKey::Settings) => "Configurações",
+
+            (Self::En, TextKey::ShortcutsTab) => "Shortcuts",
+            (Self::PtBr, TextKey::ShortcutsTab) => "Atalhos",
+
+            (Self::En, TextKey::GeneralTab) => "General",
+            (Self::PtBr, TextKey::GeneralTab) => "Geral",
+
+            (Self::En, TextKey::SearchShortcuts) => "Filter shortcuts...",
+            (Self::PtBr, TextKey::SearchShortcuts) => "Filtrar atalhos...",
+
+            (Self::En, TextKey::PressKeyPrompt) => "Press key...",
+            (Self::PtBr, TextKey::PressKeyPrompt) => "Pressione tecla...",
+
+            (Self::En, TextKey::ResetDefaults) => "Reset Defaults",
+            (Self::PtBr, TextKey::ResetDefaults) => "Restaurar Padrão",
+
+            (Self::En, TextKey::ZoomIn) => "Zoom In",
+            (Self::PtBr, TextKey::ZoomIn) => "Aumentar Zoom",
+
+            (Self::En, TextKey::ZoomOut) => "Zoom Out",
+            (Self::PtBr, TextKey::ZoomOut) => "Diminuir Zoom",
+
+            (Self::En, TextKey::BrushSizeDown) => "Decrease Brush Size",
+            (Self::PtBr, TextKey::BrushSizeDown) => "Diminuir Pincel",
+
+            (Self::En, TextKey::BrushSizeUp) => "Increase Brush Size",
+            (Self::PtBr, TextKey::BrushSizeUp) => "Aumentar Pincel",
+
+            (Self::En, TextKey::PlayPause) => "Play / Pause",
+            (Self::PtBr, TextKey::PlayPause) => "Reproduzir / Pausar",
+
+            (Self::En, TextKey::DeleteSelection) => "Delete Selection",
+            (Self::PtBr, TextKey::DeleteSelection) => "Apagar Seleção",
+
+            (Self::En, TextKey::PaletteLabel) => "Palette",
+            (Self::PtBr, TextKey::PaletteLabel) => "Paleta",
+
+            (Self::En, TextKey::AddSwatch) => "Add current color to palette",
+            (Self::PtBr, TextKey::AddSwatch) => "Adicionar cor atual à paleta",
+
+            (Self::En, TextKey::RemoveSwatch) => "Remove color",
+            (Self::PtBr, TextKey::RemoveSwatch) => "Remover cor",
+
+            (Self::En, TextKey::ReplaceSwatch) => "Replace with current color",
+            (Self::PtBr, TextKey::ReplaceSwatch) => "Substituir pela cor atual",
+
+            (Self::En, TextKey::ResetPalette) => "Reset Palette",
+            (Self::PtBr, TextKey::ResetPalette) => "Restaurar Paleta",
+
+            (Self::En, TextKey::DragHoldHint) => {
+                "Drag right edge to adjust Hold; drag cell to reorder"
+            }
+            (Self::PtBr, TextKey::DragHoldHint) => {
+                "Arraste a borda direita para duração; arraste a célula para reordenar"
+            }
         }
     }
 }
@@ -347,6 +405,24 @@ pub enum TextKey {
     Rename,
     QuickPalette,
     SelectAll,
+    Settings,
+    ShortcutsTab,
+    GeneralTab,
+    SearchShortcuts,
+    PressKeyPrompt,
+    ResetDefaults,
+    ZoomIn,
+    ZoomOut,
+    BrushSizeDown,
+    BrushSizeUp,
+    PlayPause,
+    DeleteSelection,
+    PaletteLabel,
+    AddSwatch,
+    RemoveSwatch,
+    ReplaceSwatch,
+    ResetPalette,
+    DragHoldHint,
 }
 
 #[cfg(test)]

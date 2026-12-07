@@ -1,0 +1,391 @@
+//! Configurable keyboard shortcuts and user preferences persistence.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use eframe::egui::{self, Key};
+use lelesketch_core::{Language, Rgba, TextKey};
+use serde::{Deserialize, Serialize};
+
+/// Every bindable action in `lelesketch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AppAction {
+    ToolBrush,
+    ToolEraser,
+    ToolBucket,
+    ToolRuler,
+    ToolMoveTransform,
+    ToolRectSelect,
+    ToolLassoSelect,
+    ToolText,
+    ToolEyedropper,
+    BrushSizeDown,
+    BrushSizeUp,
+    SwapColors,
+    ToggleMirrorX,
+    ToggleMirrorY,
+    ToggleOnionSkin,
+    FitView,
+    ZoomIn,
+    ZoomOut,
+    Undo,
+    Redo,
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Deselect,
+    DeleteSelection,
+    ClearCel,
+    FlipHorizontal,
+    FlipVertical,
+    PlayPause,
+    PrevFrame,
+    NextFrame,
+    AddFrame,
+    NewKeyframe,
+    DuplicateFrame,
+}
+
+impl AppAction {
+    pub(crate) const ALL: [Self; 35] = [
+        Self::ToolBrush,
+        Self::ToolEraser,
+        Self::ToolBucket,
+        Self::ToolRuler,
+        Self::ToolMoveTransform,
+        Self::ToolRectSelect,
+        Self::ToolLassoSelect,
+        Self::ToolText,
+        Self::ToolEyedropper,
+        Self::BrushSizeDown,
+        Self::BrushSizeUp,
+        Self::SwapColors,
+        Self::ToggleMirrorX,
+        Self::ToggleMirrorY,
+        Self::ToggleOnionSkin,
+        Self::FitView,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::Undo,
+        Self::Redo,
+        Self::Copy,
+        Self::Cut,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Deselect,
+        Self::DeleteSelection,
+        Self::ClearCel,
+        Self::FlipHorizontal,
+        Self::FlipVertical,
+        Self::PlayPause,
+        Self::PrevFrame,
+        Self::NextFrame,
+        Self::AddFrame,
+        Self::NewKeyframe,
+        Self::DuplicateFrame,
+    ];
+
+    #[must_use]
+    pub(crate) const fn label_key(self) -> TextKey {
+        match self {
+            Self::ToolBrush => TextKey::Brush,
+            Self::ToolEraser => TextKey::Eraser,
+            Self::ToolBucket => TextKey::Bucket,
+            Self::ToolRuler => TextKey::Ruler,
+            Self::ToolMoveTransform => TextKey::MoveTransform,
+            Self::ToolRectSelect => TextKey::RectSelect,
+            Self::ToolLassoSelect => TextKey::LassoSelect,
+            Self::ToolText => TextKey::TextTool,
+            Self::ToolEyedropper => TextKey::Eyedropper,
+            Self::BrushSizeDown => TextKey::BrushSizeDown,
+            Self::BrushSizeUp => TextKey::BrushSizeUp,
+            Self::SwapColors => TextKey::SwapColors,
+            Self::ToggleMirrorX => TextKey::MirrorX,
+            Self::ToggleMirrorY => TextKey::MirrorY,
+            Self::ToggleOnionSkin => TextKey::OnionSkin,
+            Self::FitView => TextKey::ResetView,
+            Self::ZoomIn => TextKey::ZoomIn,
+            Self::ZoomOut => TextKey::ZoomOut,
+            Self::Undo => TextKey::Undo,
+            Self::Redo => TextKey::Redo,
+            Self::Copy => TextKey::Copy,
+            Self::Cut => TextKey::Cut,
+            Self::Paste => TextKey::Paste,
+            Self::SelectAll => TextKey::SelectAll,
+            Self::Deselect => TextKey::Deselect,
+            Self::DeleteSelection => TextKey::DeleteSelection,
+            Self::ClearCel => TextKey::ClearLayer,
+            Self::FlipHorizontal => TextKey::FlipHorizontal,
+            Self::FlipVertical => TextKey::FlipVertical,
+            Self::PlayPause => TextKey::PlayPause,
+            Self::PrevFrame => TextKey::PrevFrame,
+            Self::NextFrame => TextKey::NextFrame,
+            Self::AddFrame => TextKey::AddFrame,
+            Self::NewKeyframe => TextKey::NewKeyframe,
+            Self::DuplicateFrame => TextKey::DuplicateFrame,
+        }
+    }
+}
+
+/// Serializable key combination (`Ctrl`/`Shift`/`Alt` + logical `egui::Key` name).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KeyBinding {
+    pub(crate) key: String,
+    pub(crate) ctrl: bool,
+    pub(crate) shift: bool,
+    pub(crate) alt: bool,
+}
+
+impl KeyBinding {
+    #[must_use]
+    pub(crate) fn new(key: Key, ctrl: bool, shift: bool, alt: bool) -> Self {
+        Self {
+            key: key.name().to_owned(),
+            ctrl,
+            shift,
+            alt,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn egui_key(&self) -> Option<Key> {
+        Key::from_name(&self.key)
+    }
+
+    #[must_use]
+    pub(crate) fn display(&self) -> String {
+        let mut parts = Vec::with_capacity(4);
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        parts.push(&self.key);
+        parts.join(" + ")
+    }
+
+    #[must_use]
+    pub(crate) fn is_pressed(&self, i: &egui::InputState) -> bool {
+        let Some(key) = self.egui_key() else {
+            return false;
+        };
+        let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
+        i.key_pressed(key)
+            && self.ctrl == cmd
+            && self.shift == i.modifiers.shift
+            && self.alt == i.modifiers.alt
+    }
+}
+
+/// Active keyboard shortcut mapping with Krita-inspired defaults.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ShortcutMap {
+    pub(crate) bindings: BTreeMap<AppAction, Option<KeyBinding>>,
+}
+
+impl Default for ShortcutMap {
+    fn default() -> Self {
+        use Key::*;
+        let mut b = BTreeMap::new();
+        let mut set = |act: AppAction, key: Key, ctrl: bool, shift: bool, alt: bool| {
+            b.insert(act, Some(KeyBinding::new(key, ctrl, shift, alt)));
+        };
+
+        set(AppAction::ToolBrush, B, false, false, false);
+        set(AppAction::ToolEraser, E, false, false, false);
+        set(AppAction::ToolBucket, F, false, false, false);
+        set(AppAction::ToolRuler, L, false, false, false);
+        set(AppAction::ToolMoveTransform, T, true, false, false);
+        set(AppAction::ToolRectSelect, M, false, false, false);
+        set(AppAction::ToolLassoSelect, Q, false, false, false);
+        set(AppAction::ToolText, T, false, false, false);
+        set(AppAction::ToolEyedropper, I, false, false, false);
+
+        set(AppAction::BrushSizeDown, OpenBracket, false, false, false);
+        set(AppAction::BrushSizeUp, CloseBracket, false, false, false);
+        set(AppAction::SwapColors, X, false, false, false);
+        set(AppAction::ToggleMirrorX, H, false, false, false);
+        set(AppAction::ToggleMirrorY, Y, false, true, false);
+        set(AppAction::ToggleOnionSkin, O, false, false, false);
+        set(AppAction::FitView, Num0, true, false, false);
+        set(AppAction::ZoomIn, Equals, true, false, false);
+        set(AppAction::ZoomOut, Minus, true, false, false);
+
+        set(AppAction::Undo, Z, true, false, false);
+        set(AppAction::Redo, Z, true, true, false);
+        set(AppAction::Copy, C, true, false, false);
+        set(AppAction::Cut, X, true, false, false);
+        set(AppAction::Paste, V, true, false, false);
+        set(AppAction::SelectAll, A, true, false, false);
+        set(AppAction::Deselect, A, true, true, false);
+        set(AppAction::DeleteSelection, Delete, false, false, false);
+        set(AppAction::ClearCel, Backspace, false, false, false);
+        set(AppAction::FlipHorizontal, H, true, true, false);
+        set(AppAction::FlipVertical, V, true, true, false);
+
+        set(AppAction::PlayPause, P, false, false, false);
+        set(AppAction::PrevFrame, Comma, false, false, false);
+        set(AppAction::NextFrame, Period, false, false, false);
+        set(AppAction::AddFrame, N, true, false, false);
+        set(AppAction::NewKeyframe, K, false, false, false);
+        set(AppAction::DuplicateFrame, D, true, false, false);
+
+        Self { bindings: b }
+    }
+}
+
+impl ShortcutMap {
+    /// Returns the display string for an action's shortcut, if bound.
+    #[must_use]
+    pub(crate) fn label(&self, action: AppAction) -> String {
+        self.bindings
+            .get(&action)
+            .and_then(|opt| opt.as_ref())
+            .map_or_else(|| "—".to_owned(), KeyBinding::display)
+    }
+
+    /// Assigns `binding` to `action`, clearing any conflicting action with the same key.
+    pub(crate) fn rebind(&mut self, action: AppAction, binding: KeyBinding) {
+        for (&other_act, slot) in &mut self.bindings {
+            if other_act != action && slot.as_ref() == Some(&binding) {
+                *slot = None;
+            }
+        }
+        self.bindings.insert(action, Some(binding));
+    }
+
+    /// Evaluates which actions match the current frame's keyboard input.
+    #[must_use]
+    pub(crate) fn triggered(&self, i: &egui::InputState) -> Vec<AppAction> {
+        let mut out = Vec::new();
+        for &action in &AppAction::ALL {
+            if let Some(Some(binding)) = self.bindings.get(&action)
+                && binding.is_pressed(i)
+            {
+                out.push(action);
+            }
+        }
+        out
+    }
+}
+
+/// Persistent user configuration (`config.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct UserConfig {
+    pub(crate) language: String,
+    pub(crate) palette: Vec<[u8; 4]>,
+    pub(crate) shortcuts: ShortcutMap,
+}
+
+impl Default for UserConfig {
+    fn default() -> Self {
+        Self {
+            language: "en".to_owned(),
+            palette: default_palette()
+                .into_iter()
+                .map(|c| [c.r, c.g, c.b, c.a])
+                .collect(),
+            shortcuts: ShortcutMap::default(),
+        }
+    }
+}
+
+impl UserConfig {
+    #[must_use]
+    pub(crate) fn load() -> Self {
+        let Some(path) = config_path() else {
+            return Self::default();
+        };
+        let Ok(bytes) = fs::read(path) else {
+            return Self::default();
+        };
+        let mut cfg: Self = serde_json::from_slice(&bytes).unwrap_or_default();
+        // Ensure newly added actions always exist in loaded shortcut maps.
+        let defaults = ShortcutMap::default();
+        for &action in &AppAction::ALL {
+            cfg.shortcuts
+                .bindings
+                .entry(action)
+                .or_insert_with(|| defaults.bindings.get(&action).cloned().flatten());
+        }
+        if cfg.palette.is_empty() {
+            cfg.palette = default_palette()
+                .into_iter()
+                .map(|c| [c.r, c.g, c.b, c.a])
+                .collect();
+        }
+        cfg
+    }
+
+    pub(crate) fn save(&self) {
+        let Some(path) = config_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn parsed_language(&self) -> Language {
+        if self.language == "pt-BR" {
+            Language::PtBr
+        } else {
+            Language::En
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn parsed_palette(&self) -> Vec<Rgba> {
+        self.palette
+            .iter()
+            .map(|&[r, g, b, a]| Rgba::new(r, g, b, a))
+            .collect()
+    }
+}
+
+#[must_use]
+pub(crate) fn default_palette() -> Vec<Rgba> {
+    vec![
+        Rgba::new(24, 24, 28, 255),
+        Rgba::new(255, 255, 255, 255),
+        Rgba::new(140, 146, 158, 255),
+        Rgba::new(225, 68, 76, 255),
+        Rgba::new(242, 140, 56, 255),
+        Rgba::new(242, 198, 60, 255),
+        Rgba::new(72, 186, 114, 255),
+        Rgba::new(61, 174, 233, 255),
+        Rgba::new(98, 114, 224, 255),
+        Rgba::new(168, 96, 224, 255),
+    ]
+}
+
+fn config_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return Some(
+            PathBuf::from(appdata)
+                .join("lelesketch")
+                .join("config.json"),
+        );
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("lelesketch")
+                .join("config.json"),
+        );
+    }
+    None
+}

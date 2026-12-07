@@ -44,37 +44,85 @@ impl LelesketchApp {
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let swatches = [
-                        Rgba::new(24, 24, 28, 255),
-                        Rgba::new(255, 255, 255, 255),
-                        Rgba::new(225, 68, 76, 255),
-                        Rgba::new(242, 140, 56, 255),
-                        Rgba::new(242, 198, 60, 255),
-                        Rgba::new(72, 186, 114, 255),
-                        Rgba::new(61, 174, 233, 255),
-                        Rgba::new(152, 96, 224, 255),
-                    ];
-                    let sw_w = ((ui.available_width() - 7.0 * 4.0) / 8.0).max(16.0);
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for swatch in swatches {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                    let mut select_color: Option<Rgba> = None;
+                    let mut replace_idx: Option<usize> = None;
+                    let mut remove_idx: Option<usize> = None;
+                    let replace_lbl = self.language.text(TextKey::ReplaceSwatch).to_owned();
+                    let remove_lbl = self.language.text(TextKey::RemoveSwatch).to_owned();
+
+                    for (idx, &swatch) in self.palette.iter().enumerate() {
                         let c =
                             Color32::from_rgba_unmultiplied(swatch.r, swatch.g, swatch.b, swatch.a);
-                        let (r, resp) =
-                            ui.allocate_exact_size(Vec2::new(sw_w, 16.0), Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
                         ui.painter().rect(
                             r,
-                            1.0,
+                            2.0,
                             c,
-                            Stroke::new(1.0, BORDER_SUBTLE),
+                            Stroke::new(
+                                1.0,
+                                if swatch == self.fg_color {
+                                    ACCENT_BLUE
+                                } else {
+                                    BORDER_SUBTLE
+                                },
+                            ),
                             egui::StrokeKind::Inside,
                         );
                         if resp.clicked() {
-                            self.set_fg_color(swatch);
-                            if self.tool == ActiveTool::Eraser {
-                                self.select_tool(ActiveTool::Brush);
-                            }
+                            select_color = Some(swatch);
                         }
+                        resp.context_menu(|ui| {
+                            if ui.button(&replace_lbl).clicked() {
+                                replace_idx = Some(idx);
+                                ui.close();
+                            }
+                            if self.palette.len() > 1 && ui.button(&remove_lbl).clicked() {
+                                remove_idx = Some(idx);
+                                ui.close();
+                            }
+                        });
+                    }
+
+                    let (add_r, add_resp) =
+                        ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                    ui.painter().rect(
+                        add_r,
+                        2.0,
+                        BG_PANEL_DARK,
+                        Stroke::new(1.0, BORDER_SUBTLE),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        add_r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "+",
+                        egui::FontId::proportional(13.0),
+                        TEXT_PRIMARY,
+                    );
+                    if add_resp.on_hover_text(self.t(TextKey::AddSwatch)).clicked() {
+                        self.add_current_color_to_palette();
+                    }
+
+                    if let Some(c) = select_color {
+                        self.set_fg_color(c);
+                        if self.tool == ActiveTool::Eraser {
+                            self.select_tool(ActiveTool::Brush);
+                        }
+                    }
+                    if let Some(idx) = replace_idx
+                        && let Some(slot) = self.palette.get_mut(idx)
+                    {
+                        *slot = self.fg_color;
+                        self.save_config();
+                    }
+                    if let Some(idx) = remove_idx
+                        && self.palette.len() > 1
+                        && idx < self.palette.len()
+                    {
+                        self.palette.remove(idx);
+                        self.save_config();
                     }
                 });
             });
@@ -679,6 +727,17 @@ impl LelesketchApp {
                                 self.project.delete_active_frame();
                                 self.invalidate_full_canvas();
                             }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(self.t(TextKey::DragHoldHint))
+                                            .size(10.5)
+                                            .color(TEXT_MUTED),
+                                    );
+                                },
+                            );
                         });
                     });
 
@@ -694,7 +753,7 @@ impl LelesketchApp {
                         let layer_count = self.project.layers.len();
                         let total_ticks: u32 =
                             self.project.frame_holds.iter().map(|&h| h.max(1)).sum();
-                        let display_cols = total_ticks.max(24);
+                        let display_cols = (total_ticks + 2).max(24);
                         let grid_w = (label_col_w + display_cols as f32 * cell_unit_w)
                             .max(ui.available_width());
                         let total_h = ruler_h + (layer_count as f32 * row_h).max(48.0);
@@ -705,15 +764,142 @@ impl LelesketchApp {
                             .show(ui, |ui| {
                                 let (grid_rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(grid_w, total_h),
-                                    Sense::click(),
+                                    Sense::click_and_drag(),
                                 );
-                                let painter = ui.painter();
 
-                                // Ruler header
+                                // Ruler & column geometry
                                 let ruler_rect = Rect::from_min_size(
                                     grid_rect.min,
                                     Vec2::new(grid_rect.width(), ruler_h),
                                 );
+                                let label_col = Rect::from_min_size(
+                                    grid_rect.min,
+                                    Vec2::new(label_col_w, grid_rect.height()),
+                                );
+                                let tracks_left = grid_rect.left() + label_col_w;
+
+                                // Compute frame x-offsets
+                                let mut frame_spans: Vec<(usize, f32, f32, u32)> =
+                                    Vec::with_capacity(self.project.frame_count());
+                                let mut cursor_tick: u32 = 0;
+                                for (f_idx, &hold) in self.project.frame_holds.iter().enumerate() {
+                                    let h = hold.max(1);
+                                    let x = tracks_left + cursor_tick as f32 * cell_unit_w;
+                                    let w = h as f32 * cell_unit_w;
+                                    frame_spans.push((f_idx, x, w, cursor_tick + 1));
+                                    cursor_tick += h;
+                                }
+                                let add_slot_x = tracks_left + cursor_tick as f32 * cell_unit_w;
+
+                                // Interactive timeline drag handling (Ruler scrub / Drag-to-Hold / Drag-to-Reorder)
+                                let primary_down = ui.input(|i| i.pointer.primary_down());
+                                let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+
+                                if resp.drag_started_by(egui::PointerButton::Primary)
+                                    && let Some(pos) = pointer_pos
+                                {
+                                    if ruler_rect.contains(pos) && pos.x >= tracks_left {
+                                        self.timeline_scrubbing = true;
+                                    } else if pos.x >= tracks_left {
+                                        // Check right-edge resize handles first
+                                        let mut hit_hold = None;
+                                        let mut hit_body = None;
+                                        for &(f_idx, fx, fw, _) in &frame_spans {
+                                            let right_edge = fx + fw;
+                                            if (pos.x - right_edge).abs() <= 6.5 {
+                                                hit_hold = Some((
+                                                    f_idx,
+                                                    pos.x,
+                                                    self.project.frame_holds[f_idx].max(1),
+                                                ));
+                                                break;
+                                            } else if pos.x >= fx && pos.x < right_edge {
+                                                hit_body = Some(f_idx);
+                                            }
+                                        }
+                                        if let Some(drag) = hit_hold {
+                                            self.timeline_hold_drag = Some(drag);
+                                            self.is_playing = false;
+                                        } else if let Some(f_idx) = hit_body {
+                                            self.timeline_reorder_drag = Some(f_idx);
+                                            self.is_playing = false;
+                                        }
+                                    }
+                                }
+
+                                if self.timeline_scrubbing
+                                    && primary_down
+                                    && let Some(pos) = pointer_pos
+                                {
+                                    for &(f_idx, fx, fw, _) in &frame_spans {
+                                        if pos.x >= fx && pos.x < fx + fw {
+                                            if self.project.active_frame != f_idx {
+                                                self.commit_floating_transform();
+                                                self.is_playing = false;
+                                                self.project.active_frame = f_idx;
+                                                self.invalidate_full_canvas();
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+
+                                if let Some((f_idx, start_x, orig_hold)) = self.timeline_hold_drag
+                                    && primary_down
+                                    && let Some(pos) = pointer_pos
+                                {
+                                    let delta_ticks =
+                                        ((pos.x - start_x) / cell_unit_w).round() as i32;
+                                    let new_hold =
+                                        (orig_hold as i32 + delta_ticks).clamp(1, 24) as u32;
+                                    if let Some(slot) = self.project.frame_holds.get_mut(f_idx) {
+                                        *slot = new_hold;
+                                    }
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                }
+
+                                let mut reorder_hover_target: Option<usize> = None;
+                                if let Some(from_idx) = self.timeline_reorder_drag
+                                    && let Some(pos) = pointer_pos
+                                {
+                                    for &(f_idx, fx, fw, _) in &frame_spans {
+                                        if pos.x >= fx && pos.x < fx + fw {
+                                            reorder_hover_target = Some(f_idx);
+                                            break;
+                                        }
+                                    }
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                    if !primary_down {
+                                        if let Some(to_idx) = reorder_hover_target
+                                            && to_idx != from_idx
+                                        {
+                                            self.commit_floating_transform();
+                                            self.project.move_frame(from_idx, to_idx);
+                                            self.invalidate_full_canvas();
+                                        }
+                                        self.timeline_reorder_drag = None;
+                                    }
+                                }
+
+                                if !primary_down {
+                                    self.timeline_scrubbing = false;
+                                    self.timeline_hold_drag = None;
+                                    self.timeline_reorder_drag = None;
+                                }
+
+                                // Recompute spans if hold drag changed frame_holds this frame
+                                let mut frame_spans: Vec<(usize, f32, f32, u32)> =
+                                    Vec::with_capacity(self.project.frame_count());
+                                let mut cursor_tick: u32 = 0;
+                                for (f_idx, &hold) in self.project.frame_holds.iter().enumerate() {
+                                    let h = hold.max(1);
+                                    let x = tracks_left + cursor_tick as f32 * cell_unit_w;
+                                    let w = h as f32 * cell_unit_w;
+                                    frame_spans.push((f_idx, x, w, cursor_tick + 1));
+                                    cursor_tick += h;
+                                }
+
+                                let painter = ui.painter();
                                 painter.rect_filled(ruler_rect, 0.0, BG_PANEL);
                                 painter.line_segment(
                                     [
@@ -723,11 +909,6 @@ impl LelesketchApp {
                                     Stroke::new(1.0, BORDER_SUBTLE),
                                 );
 
-                                // Left layer label column
-                                let label_col = Rect::from_min_size(
-                                    grid_rect.min,
-                                    Vec2::new(label_col_w, grid_rect.height()),
-                                );
                                 painter.rect_filled(label_col, 0.0, BG_PANEL);
                                 painter.line_segment(
                                     [
@@ -737,8 +918,6 @@ impl LelesketchApp {
                                     Stroke::new(1.0, BORDER_SUBTLE),
                                 );
 
-                                // Column vertical ticks & ruler numbers
-                                let tracks_left = grid_rect.left() + label_col_w;
                                 for tick in 0..display_cols {
                                     let x = tracks_left + tick as f32 * cell_unit_w;
                                     painter.line_segment(
@@ -757,19 +936,6 @@ impl LelesketchApp {
                                     );
                                 }
 
-                                // Compute frame x-offsets
-                                let mut frame_spans: Vec<(usize, f32, f32, u32)> =
-                                    Vec::with_capacity(self.project.frame_count());
-                                let mut cursor_tick: u32 = 0;
-                                for (f_idx, &hold) in self.project.frame_holds.iter().enumerate() {
-                                    let h = hold.max(1);
-                                    let x = tracks_left + cursor_tick as f32 * cell_unit_w;
-                                    let w = h as f32 * cell_unit_w;
-                                    frame_spans.push((f_idx, x, w, cursor_tick + 1));
-                                    cursor_tick += h;
-                                }
-
-                                // Active playhead highlight in ruler
                                 if let Some(&(_, px, _, tick_num)) =
                                     frame_spans.get(self.project.active_frame)
                                 {
@@ -787,8 +953,23 @@ impl LelesketchApp {
                                     );
                                 }
 
-                                // Render each LayerTrack row (top layer at top)
+                                let hover_pos = resp.hover_pos();
                                 let mut clicked_target: Option<(usize, usize)> = None;
+                                let mut clicked_ruler_frame: Option<usize> = None;
+
+                                if resp.clicked()
+                                    && let Some(pos) = resp.interact_pointer_pos()
+                                    && ruler_rect.contains(pos)
+                                    && pos.x >= tracks_left
+                                {
+                                    for &(f_idx, fx, fw, _) in &frame_spans {
+                                        if pos.x >= fx && pos.x < fx + fw {
+                                            clicked_ruler_frame = Some(f_idx);
+                                            break;
+                                        }
+                                    }
+                                }
+
                                 for (row_pos, layer_idx) in (0..layer_count).rev().enumerate() {
                                     let layer = &self.project.layers[layer_idx];
                                     let row_top = ruler_rect.bottom() + row_pos as f32 * row_h;
@@ -838,6 +1019,7 @@ impl LelesketchApp {
                                         let resolved = layer.resolved_cel(f_idx);
                                         let has_ink =
                                             resolved.is_some_and(|(_, buf)| buf.has_ink());
+                                        let hold = self.project.frame_holds[f_idx].max(1);
 
                                         let cell_fill = if is_cur {
                                             ACCENT_ROW
@@ -861,6 +1043,32 @@ impl LelesketchApp {
                                             egui::StrokeKind::Inside,
                                         );
 
+                                        // Right-edge hold resize grip indicator
+                                        let edge_hovered = hover_pos.is_some_and(|hp| {
+                                            (hp.x - (fx + fw)).abs() <= 6.0
+                                                && hp.y >= ruler_rect.bottom()
+                                        });
+                                        if edge_hovered
+                                            || self.timeline_hold_drag.is_some_and(|d| d.0 == f_idx)
+                                        {
+                                            painter.line_segment(
+                                                [
+                                                    Pos2::new(
+                                                        cell_rect.right() - 1.0,
+                                                        cell_rect.top() + 2.0,
+                                                    ),
+                                                    Pos2::new(
+                                                        cell_rect.right() - 1.0,
+                                                        cell_rect.bottom() - 2.0,
+                                                    ),
+                                                ],
+                                                Stroke::new(2.0, ACCENT_BLUE),
+                                            );
+                                            ui.ctx().set_cursor_icon(
+                                                egui::CursorIcon::ResizeHorizontal,
+                                            );
+                                        }
+
                                         if is_key {
                                             let dot_c = Pos2::new(
                                                 cell_rect.left() + cell_unit_w * 0.5 - 1.0,
@@ -880,7 +1088,6 @@ impl LelesketchApp {
                                                 );
                                             }
                                         } else if resolved.is_some() {
-                                            // Held cel indicator line
                                             painter.line_segment(
                                                 [
                                                     Pos2::new(
@@ -896,6 +1103,19 @@ impl LelesketchApp {
                                             );
                                         }
 
+                                        if hold > 1 && is_active_layer {
+                                            painter.text(
+                                                Pos2::new(
+                                                    cell_rect.right() - 5.0,
+                                                    cell_rect.center().y,
+                                                ),
+                                                egui::Align2::RIGHT_CENTER,
+                                                format!("×{hold}"),
+                                                egui::FontId::monospace(9.5),
+                                                TEXT_MUTED,
+                                            );
+                                        }
+
                                         if (resp.clicked() || resp.secondary_clicked())
                                             && let Some(pos) = resp.interact_pointer_pos()
                                             && cell_rect.contains(pos)
@@ -903,9 +1123,74 @@ impl LelesketchApp {
                                             clicked_target = Some((layer_idx, f_idx));
                                         }
                                     }
+
+                                    // Quick '+' cell at the end of the active layer track
+                                    if is_active_layer {
+                                        let plus_rect = Rect::from_min_size(
+                                            Pos2::new(add_slot_x + 2.0, row_top + 2.0),
+                                            Vec2::new(cell_unit_w - 4.0, row_h - 4.0),
+                                        );
+                                        let plus_hover =
+                                            hover_pos.is_some_and(|hp| plus_rect.contains(hp));
+                                        painter.rect(
+                                            plus_rect,
+                                            2.0,
+                                            if plus_hover {
+                                                BG_WIDGET_HOVER
+                                            } else {
+                                                Color32::from_rgb(34, 38, 45)
+                                            },
+                                            Stroke::new(
+                                                1.0,
+                                                if plus_hover {
+                                                    ACCENT_BLUE
+                                                } else {
+                                                    BORDER_SUBTLE
+                                                },
+                                            ),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        painter.text(
+                                            plus_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "+",
+                                            egui::FontId::proportional(13.0),
+                                            TEXT_PRIMARY,
+                                        );
+                                        if resp.clicked()
+                                            && let Some(pos) = resp.interact_pointer_pos()
+                                            && plus_rect.contains(pos)
+                                        {
+                                            clicked_ruler_frame = Some(usize::MAX);
+                                        }
+                                    }
                                 }
 
-                                if let Some((l_idx, f_idx)) = clicked_target {
+                                // Reorder insertion marker
+                                if let Some(target_idx) = reorder_hover_target
+                                    && let Some(&(_, tx, _, _)) = frame_spans.get(target_idx)
+                                {
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(tx, ruler_rect.bottom()),
+                                            Pos2::new(tx, grid_rect.bottom()),
+                                        ],
+                                        Stroke::new(2.0, ACCENT_BLUE),
+                                    );
+                                }
+
+                                if clicked_ruler_frame == Some(usize::MAX) {
+                                    self.commit_floating_transform();
+                                    self.is_playing = false;
+                                    self.project.active_frame = self.project.frame_count() - 1;
+                                    self.project.add_frame_after_active();
+                                    self.invalidate_full_canvas();
+                                } else if let Some(f_idx) = clicked_ruler_frame {
+                                    self.commit_floating_transform();
+                                    self.is_playing = false;
+                                    self.project.active_frame = f_idx;
+                                    self.invalidate_full_canvas();
+                                } else if let Some((l_idx, f_idx)) = clicked_target {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
                                     self.project.active_layer = l_idx;

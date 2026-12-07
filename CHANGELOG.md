@@ -23,6 +23,10 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Right-click Quick Pop-Up Palette on canvas (color swatches, presets, Size/Opacity/Stabilizer bars, Mirror X/Y, Flip H/V, Copy/Cut/Paste/Deselect) plus right-click context menus on Layers and Timeline cells.
 - Phase 2 drawing & stylus features: live X/Y Symmetry mirror guides, adjustable Brush Stabilizer (`0%..90%`), toggleable `PressureMode` (`Auto` Windows Ink `WM_POINTER` / Velocity, `Stylus Pen`, `Velocity`, `Off`) with Size/Opacity modulation, and anti-aliased `Text` tool (`T`) via `ab_glyph`.
 - Non-blocking background Discord Rich Presence integration (`presence.rs`, App ID `1579549148821200998`) showing elapsed session time while `lelesketch` is open.
+- Cursor-anchored Zoom & Pan overhaul: scroll zoom pinned to pointer, `Ctrl + Middle-Drag` / `Ctrl + Space + Drag` scrub zoom, automatic `NEAREST` filtering at `>= 2x` zoom, and clickable status-bar zoom controls (`−`, `%`, `+`, `Fit View`).
+- Timeline Dope-Sheet UX upgrades: ruler playhead scrubbing, drag right edge of frame blocks to resize `Hold` (`1x..24x`), drag frame cells horizontally to reorder frames (`Project::move_frame`), and inline `+` frame button.
+- Customizable color palette synced between Color Selector and right-click Quick Pop-Up Palette (add, replace, remove, persist in `config.json`).
+- `Ctrl + Click` (and `Alt + Click`) instant Color Picker on canvas plus a Settings window (`Shortcuts` tab with live key rebinding, conflict resolution, search filter, and JSON persistence; `General` tab for language and palette reset).
 - Dirty-region undo/redo (`HistoryStack`, `Ctrl+Z` / `Ctrl+Y`), scanline flood-fill paint bucket (`G`), line/ruler tool (`L`), eyedropper (`I`), brush presets, and full per-frame layer management (add, duplicate, delete, reorder, visibility, opacity).
 
 ### Changed

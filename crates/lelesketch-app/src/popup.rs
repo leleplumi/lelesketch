@@ -55,21 +55,20 @@ impl LelesketchApp {
                         });
                         ui.separator();
 
-                        // Quick color swatches
+                        // Custom Palette + FG/BG swatches
                         ui.horizontal_wrapped(|ui| {
-                            let colors = [
-                                self.fg_color,
-                                self.bg_color,
-                                Rgba::new(24, 24, 28, 255),
-                                Rgba::new(255, 255, 255, 255),
-                                Rgba::new(225, 68, 76, 255),
-                                Rgba::new(242, 140, 56, 255),
-                                Rgba::new(242, 198, 60, 255),
-                                Rgba::new(72, 186, 114, 255),
-                                Rgba::new(61, 174, 233, 255),
-                                Rgba::new(152, 96, 224, 255),
-                            ];
-                            for c in colors {
+                            let mut clicked_color: Option<Rgba> = None;
+                            let mut palette_snapshot = Vec::with_capacity(self.palette.len() + 2);
+                            palette_snapshot.push(self.fg_color);
+                            if self.bg_color != self.fg_color {
+                                palette_snapshot.push(self.bg_color);
+                            }
+                            for &c in &self.palette {
+                                if !palette_snapshot.contains(&c) {
+                                    palette_snapshot.push(c);
+                                }
+                            }
+                            for c in palette_snapshot {
                                 let col = Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
                                 let (r, resp) =
                                     ui.allocate_exact_size(Vec2::splat(19.0), Sense::click());
@@ -77,16 +76,47 @@ impl LelesketchApp {
                                     r,
                                     2.0,
                                     col,
-                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                    Stroke::new(
+                                        1.0,
+                                        if c == self.fg_color {
+                                            ACCENT_BLUE
+                                        } else {
+                                            BORDER_SUBTLE
+                                        },
+                                    ),
                                     egui::StrokeKind::Inside,
                                 );
                                 if resp.clicked() {
-                                    self.set_fg_color(c);
-                                    if self.tool == ActiveTool::Eraser {
-                                        self.select_tool(ActiveTool::Brush);
-                                    }
-                                    close_requested = true;
+                                    clicked_color = Some(c);
                                 }
+                            }
+
+                            let (add_r, add_resp) =
+                                ui.allocate_exact_size(Vec2::splat(19.0), Sense::click());
+                            ui.painter().rect(
+                                add_r,
+                                2.0,
+                                BG_PANEL_DARK,
+                                Stroke::new(1.0, BORDER_SUBTLE),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                add_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "+",
+                                egui::FontId::proportional(13.0),
+                                TEXT_PRIMARY,
+                            );
+                            if add_resp.on_hover_text(self.t(TextKey::AddSwatch)).clicked() {
+                                self.add_current_color_to_palette();
+                            }
+
+                            if let Some(c) = clicked_color {
+                                self.set_fg_color(c);
+                                if self.tool == ActiveTool::Eraser {
+                                    self.select_tool(ActiveTool::Brush);
+                                }
+                                close_requested = true;
                             }
                         });
 

@@ -25,9 +25,11 @@ Responsible for all pure-Rust, UI-independent state and operations:
 
 Responsible for presentation, low-latency pointer/stylus input, and GPU texture uploads:
 
-- `main.rs` — App shell, Krita-aligned shortcuts, viewport zoom/pan, brush stabilizer, Windows Ink stylus + mouse velocity pressure modulation, live X/Y symmetry axes, marching-ants selection overlay, transform handles, top bar, tool dock, status bar, and partial GPU texture upload (`set_partial`).
-- `panels.rs` — Right dockers (HSV triangle Color Selector, Layer Tracks with blend/alpha-lock/lock/rename/merge-down/context menu, visual Brush Presets) and multi-track Dope-Sheet Timeline with cell context menu.
-- `popup.rs` — Right-click Krita-style Quick Pop-Up Palette over the canvas and inline Text Tool editor popover.
+- `main.rs` — App shell, configurable shortcut dispatch, cursor-anchored zoom/pan, `Ctrl+Click`/`Alt+Click` instant eyedropper, brush stabilizer, Windows Ink stylus + mouse velocity pressure modulation, live X/Y symmetry axes, marching-ants selection overlay, transform handles, top bar, tool dock, status bar zoom controls, and partial GPU texture upload (`set_partial`).
+- `panels.rs` — Right dockers (HSV triangle Color Selector + customizable palette, Layer Tracks with blend/alpha-lock/lock/rename/merge-down/context menu, visual Brush Presets) and multi-track Dope-Sheet Timeline (ruler scrub, drag-to-hold, drag-to-reorder).
+- `popup.rs` — Right-click Krita-style Quick Pop-Up Palette synced with custom palette and inline Text Tool editor popover.
+- `settings.rs`, `shortcuts.rs` — Settings window with live rebindable shortcuts, language/palette reset, and `config.json` persistence.
+- `presence.rs` — Non-blocking background Discord Rich Presence IPC client.
 - `color_wheel.rs`, `icons.rs`, `theme.rs` — Rotating SV triangle hue wheel, vector painter icons, and flat Krita-inspired dark studio theme & scrub bars.
 
 ## Upcoming Phase (Phase 3)

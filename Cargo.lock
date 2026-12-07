@@ -1729,6 +1729,8 @@ dependencies = [
  "eframe",
  "egui",
  "lelesketch-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

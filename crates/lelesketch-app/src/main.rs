@@ -5,6 +5,8 @@ mod icons;
 mod panels;
 mod popup;
 mod presence;
+mod settings;
+mod shortcuts;
 mod theme;
 
 use std::time::Duration;
@@ -17,6 +19,8 @@ use lelesketch_core::{
     HistoryStack, Language, PixelDelta, PressureMode, Project, Rgba, SelectionMask, StrokeRecorder,
     TextKey,
 };
+use settings::SettingsTab;
+use shortcuts::{AppAction, ShortcutMap, UserConfig};
 use theme::{
     ACCENT_BLUE, BG_CANVAS_SURROUND, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED,
     TEXT_PRIMARY, apply_studio_theme, scrub_bar,
@@ -70,9 +74,15 @@ pub(crate) struct LelesketchApp {
     pub(crate) brush: BrushSettings,
     pub(crate) fg_color: Rgba,
     pub(crate) bg_color: Rgba,
+    pub(crate) palette: Vec<Rgba>,
     pub(crate) bucket_tolerance: u8,
     pub(crate) color_wheel: ColorWheelState,
     pub(crate) language: Language,
+    pub(crate) shortcuts: ShortcutMap,
+    pub(crate) settings_open: bool,
+    pub(crate) settings_tab: SettingsTab,
+    pub(crate) shortcut_filter: String,
+    pub(crate) rebinding_action: Option<AppAction>,
     pub(crate) is_playing: bool,
     pub(crate) playback_accumulator: f32,
     pub(crate) history: HistoryStack,
@@ -95,6 +105,9 @@ pub(crate) struct LelesketchApp {
     pub(crate) font_bytes: Vec<u8>,
     pub(crate) renaming_layer: Option<usize>,
     pub(crate) rename_buffer: String,
+    pub(crate) timeline_scrubbing: bool,
+    pub(crate) timeline_hold_drag: Option<(usize, f32, u32)>,
+    pub(crate) timeline_reorder_drag: Option<usize>,
     canvas_texture: Option<egui::TextureHandle>,
     underlay_cache: Option<CanvasBuffer>,
     composite_cache: Option<CanvasBuffer>,
@@ -111,10 +124,16 @@ pub(crate) struct LelesketchApp {
     _presence: presence::DiscordPresence,
     zoom: f32,
     pan: Vec2,
+    last_canvas_scale: f32,
+    last_tex_nearest: bool,
+    last_viewport_center: Pos2,
+    last_base_scale: f32,
+    scrub_zoom_anchor: Option<Pos2>,
 }
 
 impl LelesketchApp {
     fn new() -> Self {
+        let cfg = UserConfig::load();
         let fg_color = Rgba::BLACK;
         let mut color_wheel = ColorWheelState::default();
         color_wheel.set_from_rgba(fg_color);
@@ -136,9 +155,15 @@ impl LelesketchApp {
             brush,
             fg_color,
             bg_color: Rgba::WHITE,
+            palette: cfg.parsed_palette(),
             bucket_tolerance: 24,
             color_wheel,
-            language: Language::En,
+            language: cfg.parsed_language(),
+            shortcuts: cfg.shortcuts,
+            settings_open: false,
+            settings_tab: SettingsTab::Shortcuts,
+            shortcut_filter: String::new(),
+            rebinding_action: None,
             is_playing: false,
             playback_accumulator: 0.0,
             history: HistoryStack::new(64),
@@ -161,6 +186,9 @@ impl LelesketchApp {
             font_bytes,
             renaming_layer: None,
             rename_buffer: String::new(),
+            timeline_scrubbing: false,
+            timeline_hold_drag: None,
+            timeline_reorder_drag: None,
             canvas_texture: None,
             underlay_cache: None,
             composite_cache: None,
@@ -177,6 +205,45 @@ impl LelesketchApp {
             _presence: presence::DiscordPresence::start(),
             zoom: 1.0,
             pan: Vec2::ZERO,
+            last_canvas_scale: 1.0,
+            last_tex_nearest: false,
+            last_viewport_center: Pos2::ZERO,
+            last_base_scale: 1.0,
+            scrub_zoom_anchor: None,
+        }
+    }
+
+    pub(crate) fn save_config(&self) {
+        let cfg = UserConfig {
+            language: match self.language {
+                Language::En => "en".to_owned(),
+                Language::PtBr => "pt-BR".to_owned(),
+            },
+            palette: self.palette.iter().map(|c| [c.r, c.g, c.b, c.a]).collect(),
+            shortcuts: self.shortcuts.clone(),
+        };
+        cfg.save();
+    }
+
+    pub(crate) fn add_current_color_to_palette(&mut self) {
+        if !self.palette.contains(&self.fg_color) {
+            self.palette.push(self.fg_color);
+            self.save_config();
+        }
+    }
+
+    fn apply_zoom_at(&mut self, new_zoom: f32, anchor_screen: Pos2) {
+        let clamped = new_zoom.clamp(0.15, 24.0);
+        let base = self.last_base_scale.max(0.1);
+        let old_scale = base * self.zoom;
+        let new_scale = base * clamped;
+        let offset = anchor_screen - self.last_viewport_center;
+        self.pan = offset - (offset - self.pan) * (new_scale / old_scale);
+        self.zoom = clamped;
+        let want_nearest = new_scale >= 2.0;
+        if want_nearest != self.last_tex_nearest {
+            self.last_tex_nearest = want_nearest;
+            self.full_rebuild_needed = true;
         }
     }
 
@@ -455,103 +522,155 @@ impl LelesketchApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.rebinding_action.is_some() {
             return;
         }
-        ctx.input(|i| {
-            let cmd = i.modifiers.ctrl || i.modifiers.mac_cmd;
-            if cmd && i.key_pressed(egui::Key::Z) {
-                if i.modifiers.shift {
-                    self.perform_redo();
-                } else {
-                    self.perform_undo();
-                }
-            } else if cmd && i.key_pressed(egui::Key::Y) {
-                self.perform_redo();
-            } else if cmd && i.key_pressed(egui::Key::C) {
-                self.copy_selection();
-            } else if cmd && i.key_pressed(egui::Key::X) {
-                self.cut_selection();
-            } else if cmd && i.key_pressed(egui::Key::V) {
-                self.paste_clipboard();
-            } else if cmd && i.key_pressed(egui::Key::A) {
-                if i.modifiers.shift {
-                    self.clear_selection();
-                } else {
-                    let sel = SelectionMask::from_rect(
-                        0,
-                        0,
-                        self.project.width as i32 - 1,
-                        self.project.height as i32 - 1,
-                        self.project.width,
-                        self.project.height,
-                    );
-                    self.set_selection(sel);
-                }
-            } else if cmd && i.key_pressed(egui::Key::D) {
+        let (enter_pressed, esc_pressed, actions) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Escape),
+                self.shortcuts.triggered(i),
+            )
+        });
+
+        if enter_pressed && self.floating_transform.is_some() {
+            self.commit_floating_transform();
+            return;
+        }
+        if esc_pressed {
+            if self.quick_popup_pos.is_some() {
+                self.quick_popup_pos = None;
+            } else if self.floating_transform.is_some() {
+                self.cancel_floating_transform();
+            } else if self.selection.is_some() {
                 self.clear_selection();
-            } else if cmd && i.key_pressed(egui::Key::T) {
-                self.select_tool(ActiveTool::MoveTransform);
-            } else if cmd && i.key_pressed(egui::Key::Num0) {
+            } else if self.settings_open {
+                self.settings_open = false;
+            }
+            return;
+        }
+
+        for action in actions {
+            self.execute_action(action);
+        }
+    }
+
+    fn execute_action(&mut self, action: AppAction) {
+        match action {
+            AppAction::ToolBrush => self.select_tool(ActiveTool::Brush),
+            AppAction::ToolEraser => {
+                if self.tool == ActiveTool::Eraser {
+                    self.select_tool(ActiveTool::Brush);
+                } else {
+                    self.select_tool(ActiveTool::Eraser);
+                }
+            }
+            AppAction::ToolBucket => self.select_tool(ActiveTool::Bucket),
+            AppAction::ToolRuler => self.select_tool(ActiveTool::Ruler),
+            AppAction::ToolMoveTransform => self.select_tool(ActiveTool::MoveTransform),
+            AppAction::ToolRectSelect => self.select_tool(ActiveTool::RectSelect),
+            AppAction::ToolLassoSelect => self.select_tool(ActiveTool::LassoSelect),
+            AppAction::ToolText => self.select_tool(ActiveTool::Text),
+            AppAction::ToolEyedropper => self.select_tool(ActiveTool::Eyedropper),
+            AppAction::BrushSizeDown => self.brush.size = (self.brush.size - 2.0).max(1.0),
+            AppAction::BrushSizeUp => self.brush.size = (self.brush.size + 2.0).min(96.0),
+            AppAction::SwapColors => self.swap_fg_bg(),
+            AppAction::ToggleMirrorX => {
+                self.project.symmetry.mirror_x = !self.project.symmetry.mirror_x;
+            }
+            AppAction::ToggleMirrorY => {
+                self.project.symmetry.mirror_y = !self.project.symmetry.mirror_y;
+            }
+            AppAction::ToggleOnionSkin => {
+                self.project.onion_skin.enabled = !self.project.onion_skin.enabled;
+                self.invalidate_full_canvas();
+            }
+            AppAction::FitView => {
                 self.zoom = 1.0;
                 self.pan = Vec2::ZERO;
-            } else if i.key_pressed(egui::Key::Enter) && self.floating_transform.is_some() {
-                self.commit_floating_transform();
-            } else if i.key_pressed(egui::Key::Escape) {
-                if self.quick_popup_pos.is_some() {
-                    self.quick_popup_pos = None;
-                } else if self.floating_transform.is_some() {
-                    self.cancel_floating_transform();
-                } else {
-                    self.clear_selection();
-                }
-            } else if (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
-                && self.selection.is_some()
-            {
-                self.delete_selection_pixels();
-            } else if !cmd {
-                if i.key_pressed(egui::Key::V) {
-                    self.select_tool(ActiveTool::MoveTransform);
-                } else if i.key_pressed(egui::Key::M) {
-                    self.select_tool(ActiveTool::RectSelect);
-                } else if i.key_pressed(egui::Key::Q) {
-                    self.select_tool(ActiveTool::LassoSelect);
-                } else if i.key_pressed(egui::Key::B) {
-                    self.select_tool(ActiveTool::Brush);
-                } else if i.key_pressed(egui::Key::E) {
-                    // Krita-style E toggles Eraser <-> Brush
-                    if self.tool == ActiveTool::Eraser {
-                        self.select_tool(ActiveTool::Brush);
-                    } else {
-                        self.select_tool(ActiveTool::Eraser);
-                    }
-                } else if i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::G) {
-                    self.select_tool(ActiveTool::Bucket);
-                } else if i.key_pressed(egui::Key::L) {
-                    self.select_tool(ActiveTool::Ruler);
-                } else if i.key_pressed(egui::Key::I) {
-                    self.select_tool(ActiveTool::Eyedropper);
-                } else if i.key_pressed(egui::Key::T) {
-                    self.select_tool(ActiveTool::Text);
-                } else if i.key_pressed(egui::Key::X) {
-                    self.swap_fg_bg();
-                } else if i.key_pressed(egui::Key::OpenBracket) {
-                    self.brush.size = (self.brush.size - 2.0).max(1.0);
-                } else if i.key_pressed(egui::Key::CloseBracket) {
-                    self.brush.size = (self.brush.size + 2.0).min(96.0);
-                } else if i.key_pressed(egui::Key::Comma) || i.key_pressed(egui::Key::ArrowLeft) {
-                    self.commit_floating_transform();
-                    self.is_playing = false;
-                    self.project.step_prev_frame();
-                    self.invalidate_full_canvas();
-                } else if i.key_pressed(egui::Key::Period) || i.key_pressed(egui::Key::ArrowRight) {
-                    self.commit_floating_transform();
-                    self.is_playing = false;
-                    self.project.step_next_frame();
+                self.last_tex_nearest = false;
+                self.full_rebuild_needed = true;
+            }
+            AppAction::ZoomIn => self.apply_zoom_at(self.zoom * 1.25, self.last_viewport_center),
+            AppAction::ZoomOut => self.apply_zoom_at(self.zoom * 0.8, self.last_viewport_center),
+            AppAction::Undo => self.perform_undo(),
+            AppAction::Redo => self.perform_redo(),
+            AppAction::Copy => self.copy_selection(),
+            AppAction::Cut => self.cut_selection(),
+            AppAction::Paste => self.paste_clipboard(),
+            AppAction::SelectAll => {
+                let sel = SelectionMask::from_rect(
+                    0,
+                    0,
+                    self.project.width as i32 - 1,
+                    self.project.height as i32 - 1,
+                    self.project.width,
+                    self.project.height,
+                );
+                self.set_selection(sel);
+            }
+            AppAction::Deselect => self.clear_selection(),
+            AppAction::DeleteSelection => self.delete_selection_pixels(),
+            AppAction::ClearCel => {
+                if self.selection.is_some() {
+                    self.delete_selection_pixels();
+                } else if let Some(delta) = self.project.clear_active_cel() {
+                    self.history.push(delta);
                     self.invalidate_full_canvas();
                 }
             }
-        });
+            AppAction::FlipHorizontal => {
+                if let Some(delta) = self.project.flip_active_cel(true) {
+                    self.history.push(delta);
+                    self.invalidate_full_canvas();
+                }
+            }
+            AppAction::FlipVertical => {
+                if let Some(delta) = self.project.flip_active_cel(false) {
+                    self.history.push(delta);
+                    self.invalidate_full_canvas();
+                }
+            }
+            AppAction::PlayPause => {
+                self.commit_floating_transform();
+                self.is_playing = !self.is_playing;
+                self.is_drawing = false;
+                self.stroke_p0 = None;
+                self.stroke_p1 = None;
+                self.playback_accumulator = 0.0;
+                self.invalidate_full_canvas();
+            }
+            AppAction::PrevFrame => {
+                self.commit_floating_transform();
+                self.is_playing = false;
+                self.project.step_prev_frame();
+                self.invalidate_full_canvas();
+            }
+            AppAction::NextFrame => {
+                self.commit_floating_transform();
+                self.is_playing = false;
+                self.project.step_next_frame();
+                self.invalidate_full_canvas();
+            }
+            AppAction::AddFrame => {
+                self.commit_floating_transform();
+                self.is_playing = false;
+                self.project.add_frame_after_active();
+                self.invalidate_full_canvas();
+            }
+            AppAction::NewKeyframe => {
+                self.commit_floating_transform();
+                self.is_playing = false;
+                self.project.insert_blank_keyframe();
+                self.invalidate_full_canvas();
+            }
+            AppAction::DuplicateFrame => {
+                self.commit_floating_transform();
+                self.is_playing = false;
+                self.project.duplicate_active_frame();
+                self.invalidate_full_canvas();
+            }
+        }
     }
 
     fn advance_playback(&mut self, ctx: &egui::Context) {
@@ -579,6 +698,12 @@ impl LelesketchApp {
     }
 
     fn sync_texture(&mut self, ctx: &egui::Context) {
+        let tex_opts = if self.last_tex_nearest {
+            egui::TextureOptions::NEAREST
+        } else {
+            egui::TextureOptions::LINEAR
+        };
+
         if self.floating_transform.is_some() {
             let mut composite = self.project.render_underlay(!self.is_playing);
             for (idx, layer) in self
@@ -607,13 +732,10 @@ impl LelesketchApp {
                 composite.as_bytes(),
             );
             match &mut self.canvas_texture {
-                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                Some(tex) => tex.set(image, tex_opts),
                 None => {
-                    self.canvas_texture = Some(ctx.load_texture(
-                        "canvas_composite",
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    ));
+                    self.canvas_texture =
+                        Some(ctx.load_texture("canvas_composite", image, tex_opts));
                 }
             }
             self.composite_cache = Some(composite);
@@ -638,13 +760,10 @@ impl LelesketchApp {
                 composite.as_bytes(),
             );
             match &mut self.canvas_texture {
-                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
+                Some(tex) => tex.set(image, tex_opts),
                 None => {
-                    self.canvas_texture = Some(ctx.load_texture(
-                        "canvas_composite",
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    ));
+                    self.canvas_texture =
+                        Some(ctx.load_texture("canvas_composite", image, tex_opts));
                 }
             }
             self.underlay_cache = Some(underlay);
@@ -666,11 +785,7 @@ impl LelesketchApp {
                     [dirty.width as usize, dirty.height as usize],
                     &self.patch_rgba,
                 );
-                tex.set_partial(
-                    [dirty.x as usize, dirty.y as usize],
-                    patch,
-                    egui::TextureOptions::LINEAR,
-                );
+                tex.set_partial([dirty.x as usize, dirty.y as usize], patch, tex_opts);
             } else {
                 self.invalidate_full_canvas();
             }
@@ -971,6 +1086,20 @@ impl LelesketchApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let settings_tip = self.t(TextKey::Settings);
+                        if icon_button(
+                            ui,
+                            IconKind::Settings,
+                            22.0,
+                            self.settings_open,
+                            true,
+                            settings_tip,
+                        )
+                        .clicked()
+                        {
+                            self.settings_open = !self.settings_open;
+                        }
+
                         if ui
                             .add(
                                 egui::Button::new(self.language.code())
@@ -979,6 +1108,7 @@ impl LelesketchApp {
                             .clicked()
                         {
                             self.language = self.language.toggle();
+                            self.save_config();
                         }
                         ui.label(
                             egui::RichText::new(self.t(TextKey::Language))
@@ -992,6 +1122,8 @@ impl LelesketchApp {
                         {
                             self.zoom = 1.0;
                             self.pan = Vec2::ZERO;
+                            self.last_tex_nearest = false;
+                            self.full_rebuild_needed = true;
                         }
 
                         let onion_tip = self.t(TextKey::OnionSkin);
@@ -1144,9 +1276,9 @@ impl LelesketchApp {
             });
     }
 
-    fn render_status_bar(&self, ui: &mut egui::Ui) {
+    fn render_status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status_bar")
-            .default_size(22.0)
+            .default_size(24.0)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL_DARK)
@@ -1196,11 +1328,24 @@ impl LelesketchApp {
                         .color(TEXT_MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(self.t(TextKey::ResetView)).clicked() {
+                            self.zoom = 1.0;
+                            self.pan = Vec2::ZERO;
+                            self.last_tex_nearest = false;
+                            self.full_rebuild_needed = true;
+                        }
+                        if ui.small_button("+").clicked() {
+                            self.apply_zoom_at(self.zoom * 1.25, self.last_viewport_center);
+                        }
                         ui.label(
                             egui::RichText::new(format!("{:.0}%", self.zoom * 100.0))
+                                .monospace()
                                 .size(11.0)
                                 .color(TEXT_PRIMARY),
                         );
+                        if ui.small_button("−").clicked() {
+                            self.apply_zoom_at(self.zoom * 0.8, self.last_viewport_center);
+                        }
                     });
                 });
             });
@@ -1218,27 +1363,61 @@ impl LelesketchApp {
                 ui.painter()
                     .rect_filled(viewport_rect, 0.0, BG_CANVAS_SURROUND);
 
-                if response.hovered() {
-                    let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-                    if scroll_y.abs() > f32::EPSILON {
-                        let factor = if scroll_y > 0.0 { 1.1 } else { 0.9 };
-                        self.zoom = (self.zoom * factor).clamp(0.2, 12.0);
-                    }
-                }
-
-                let space_held = ui.input(|i| i.key_down(egui::Key::Space));
-                if response.dragged_by(egui::PointerButton::Middle)
-                    || (space_held && response.dragged_by(egui::PointerButton::Primary))
-                {
-                    self.pan += response.drag_delta();
-                }
-
                 let canvas_w = self.project.width as f32;
                 let canvas_h = self.project.height as f32;
                 let base_scale = ((available.x - 48.0) / canvas_w)
                     .min((available.y - 48.0) / canvas_h)
                     .max(0.1);
+                self.last_base_scale = base_scale;
+                self.last_viewport_center = viewport_rect.center();
+
+                let (ctrl_held, space_held, scroll_y) = ui.input(|i| {
+                    (
+                        i.modifiers.ctrl || i.modifiers.mac_cmd,
+                        i.key_down(egui::Key::Space),
+                        i.smooth_scroll_delta.y,
+                    )
+                });
+
+                // Cursor-anchored scroll zoom
+                if response.hovered() && scroll_y.abs() > 0.01 {
+                    let anchor = response.hover_pos().unwrap_or(viewport_rect.center());
+                    let factor = 1.003_f32.powf(scroll_y).clamp(0.7, 1.4);
+                    self.apply_zoom_at(self.zoom * factor, anchor);
+                }
+
+                // Krita-style Ctrl + Middle-Drag / Ctrl + Space + Drag scrub zoom anchored at drag start
+                let scrub_zooming = ctrl_held
+                    && (response.dragged_by(egui::PointerButton::Middle)
+                        || (space_held && response.dragged_by(egui::PointerButton::Primary)));
+                if scrub_zooming {
+                    let anchor = *self.scrub_zoom_anchor.get_or_insert_with(|| {
+                        response
+                            .interact_pointer_pos()
+                            .unwrap_or(viewport_rect.center())
+                    });
+                    let dy = response.drag_delta().y;
+                    if dy.abs() > 0.01 {
+                        let factor = 1.007_f32.powf(-dy).clamp(0.75, 1.35);
+                        self.apply_zoom_at(self.zoom * factor, anchor);
+                    }
+                } else {
+                    self.scrub_zoom_anchor = None;
+                    if response.dragged_by(egui::PointerButton::Middle)
+                        || (space_held && response.dragged_by(egui::PointerButton::Primary))
+                    {
+                        self.pan += response.drag_delta();
+                    }
+                }
+
+                // Softly keep canvas reachable inside viewport
                 let scale = base_scale * self.zoom;
+                self.last_canvas_scale = scale;
+                let max_pan_x = canvas_w * scale * 0.55 + available.x * 0.4;
+                let max_pan_y = canvas_h * scale * 0.55 + available.y * 0.4;
+                self.pan.x = self.pan.x.clamp(-max_pan_x, max_pan_x);
+                self.pan.y = self.pan.y.clamp(-max_pan_y, max_pan_y);
+
                 let draw_size = Vec2::new(canvas_w * scale, canvas_h * scale);
                 let canvas_rect =
                     Rect::from_center_size(viewport_rect.center() + self.pan, draw_size);
@@ -1428,9 +1607,9 @@ impl LelesketchApp {
             )
         };
 
-        let (primary_down, alt_held, now, samples, released) = ui.input(|i| {
+        let (primary_down, picker_held, now, samples, released) = ui.input(|i| {
             let down = i.pointer.primary_down();
-            let alt = i.modifiers.alt;
+            let picker = i.modifiers.ctrl || i.modifiers.mac_cmd || i.modifiers.alt;
             let now = i.time;
             let mut released = i.pointer.primary_released();
             let mut points: Vec<(Pos2, Option<f32>)> = Vec::new();
@@ -1468,7 +1647,7 @@ impl LelesketchApp {
             {
                 points.push((pos, None));
             }
-            (down, alt, now, points, released)
+            (down, picker, now, points, released)
         });
 
         let pressed_inside = response.is_pointer_button_down_on()
@@ -1477,8 +1656,8 @@ impl LelesketchApp {
                 .interact_pointer_pos()
                 .is_some_and(|p| canvas_rect.contains(p));
 
-        // Krita-style Alt+Click quick eyedropper while using any painting tool
-        if alt_held
+        // Krita-style Ctrl+Click (or Alt+Click) quick color picker on canvas
+        if picker_held
             && (pressed_inside || response.clicked())
             && let Some(pos) = response.interact_pointer_pos()
             && canvas_rect.contains(pos)
@@ -1879,6 +2058,7 @@ impl eframe::App for LelesketchApp {
         self.render_tool_dock(ui);
         self.render_right_dock(ui);
         self.render_canvas_viewport(ui);
+        self.render_settings_window(&ctx);
 
         if self.pending_dirty.is_some() || self.floating_transform.is_some() {
             self.sync_texture(&ctx);

@@ -233,6 +233,42 @@ impl Project {
         }
     }
 
+    /// Reorders a frame slot from `from_idx` to `to_idx`, remapping all layer cels cleanly.
+    pub fn move_frame(&mut self, from_idx: usize, to_idx: usize) -> bool {
+        let len = self.frame_holds.len();
+        if from_idx >= len || to_idx >= len || from_idx == to_idx {
+            return false;
+        }
+        let hold = self.frame_holds.remove(from_idx);
+        self.frame_holds.insert(to_idx, hold);
+
+        let remap = |k: usize| -> usize {
+            if k == from_idx {
+                to_idx
+            } else if from_idx < to_idx {
+                if k > from_idx && k <= to_idx {
+                    k - 1
+                } else {
+                    k
+                }
+            } else if k >= to_idx && k < from_idx {
+                k + 1
+            } else {
+                k
+            }
+        };
+
+        for layer in &mut self.layers {
+            let remapped = std::mem::take(&mut layer.cels)
+                .into_iter()
+                .map(|(k, v)| (remap(k), v))
+                .collect();
+            layer.cels = remapped;
+        }
+        self.active_frame = remap(self.active_frame);
+        true
+    }
+
     /// Creates or resets a blank keyframe cel at `(active_layer, active_frame)`.
     pub fn insert_blank_keyframe(&mut self) {
         let w = self.width;
@@ -722,5 +758,21 @@ mod tests {
         assert!(cel.pixel(15, 4).unwrap().a > 0);
         assert!(cel.pixel(4, 15).unwrap().a > 0);
         assert!(cel.pixel(15, 15).unwrap().a > 0);
+    }
+
+    #[test]
+    fn move_frame_remaps_holds_and_cels() {
+        let mut project = Project::new(8, 8);
+        project.layers[0]
+            .cels
+            .get_mut(&0)
+            .unwrap()
+            .fill(Rgba::BLACK);
+        project.add_frame_after_active();
+        project.frame_holds[1] = 3;
+        assert!(project.move_frame(1, 0));
+        assert_eq!(project.frame_holds[0], 3);
+        assert!(project.layers[0].has_keyframe(1));
+        assert!(project.layers[0].cels[&1].has_ink());
     }
 }

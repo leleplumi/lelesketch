@@ -39,6 +39,7 @@ pub enum IconKind {
     PrevFrame,
     NextFrame,
     OnionSkin,
+    Settings,
 }
 
 /// Draws a compact square icon button with flat studio chrome.
@@ -523,6 +524,15 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 Stroke::new(1.5, Color32::from_rgb(220, 90, 90)),
             );
             painter.circle_stroke(Pos2::new(c.x + w * 0.12, c.y), w * 0.24, stroke);
+        }
+        IconKind::Settings => {
+            painter.circle_stroke(c, w * 0.24, stroke);
+            painter.circle_filled(c, w * 0.08, color);
+            for i in 0..6 {
+                let a = (i as f32) * std::f32::consts::TAU / 6.0;
+                let dir = Vec2::new(a.cos(), a.sin());
+                painter.line_segment([c + dir * (w * 0.25), c + dir * (w * 0.40)], stroke);
+            }
         }
     }
 }
