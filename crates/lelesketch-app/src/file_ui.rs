@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Stroke, Vec2};
 use lelesketch_core::{
     ExportOptions, Project, Rgba, TextKey, decode_image_bytes, export_gif_to_file,
     export_png_sequence, export_png_to_file, load_project_from_file, save_project_to_file,
@@ -12,10 +12,7 @@ use lelesketch_core::{
 
 use crate::LelesketchApp;
 use crate::audio_player::decode_audio_file;
-use crate::theme::{
-    ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BORDER_SUBTLE, TEXT_MUTED,
-    TEXT_PRIMARY,
-};
+use crate::theme::{ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ExportFormat {
@@ -65,7 +62,6 @@ pub(crate) struct NewProjectDraft {
     pub(crate) custom_bg: Rgba,
     pub(crate) aspect_locked: bool,
     pub(crate) aspect_ratio: f64,
-    pub(crate) preset_category: usize,
 }
 
 impl Default for NewProjectDraft {
@@ -78,7 +74,6 @@ impl Default for NewProjectDraft {
             custom_bg: Rgba::new(238, 242, 248, 255),
             aspect_locked: true,
             aspect_ratio: 16.0 / 9.0,
-            preset_category: 0,
         }
     }
 }
@@ -317,11 +312,6 @@ impl LelesketchApp {
         }
         let mut open = self.new_project_open;
         let title = self.t(TextKey::NewProject).to_owned();
-        let cat_labels = [
-            self.t(TextKey::CategoryVideo),
-            self.t(TextKey::CategorySocial),
-            self.t(TextKey::CategoryPixel),
-        ];
         let lbl_presets = self.t(TextKey::PresetsLabel);
         let lbl_width = self.t(TextKey::Width);
         let lbl_height = self.t(TextKey::Height);
@@ -334,10 +324,6 @@ impl LelesketchApp {
         let lbl_dark = self.t(TextKey::DarkBg);
         let lbl_trans = self.t(TextKey::TransparentBg);
         let lbl_custom = self.t(TextKey::CustomBg);
-        let lbl_preview = self.t(TextKey::PreviewLabel);
-        let lbl_landscape = self.t(TextKey::LandscapeLabel);
-        let lbl_portrait = self.t(TextKey::PortraitLabel);
-        let lbl_square = self.t(TextKey::SquareLabel);
         let lbl_create = self.t(TextKey::Create);
         let lbl_cancel = self.t(TextKey::Cancel);
 
@@ -348,7 +334,7 @@ impl LelesketchApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_size(Vec2::new(560.0, 380.0))
+            .default_size(Vec2::new(372.0, 260.0))
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -357,225 +343,172 @@ impl LelesketchApp {
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ctx, |ui| {
+                ui.set_width(356.0);
+                ui.label(
+                    egui::RichText::new(lbl_presets)
+                        .size(11.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(3.0);
+
+                ui.horizontal_wrapped(|ui| {
+                    for (label, w, h) in [
+                        ("960×540", 960, 540),
+                        ("1280×720", 1280, 720),
+                        ("1920×1080", 1920, 1080),
+                        ("1080×1920", 1080, 1920),
+                        ("1080×1080", 1080, 1080),
+                        ("64×64", 64, 64),
+                        ("128×128", 128, 128),
+                    ] {
+                        let active =
+                            self.new_project_draft.width == w && self.new_project_draft.height == h;
+                        if ui.selectable_label(active, label).clicked() {
+                            self.new_project_draft.apply_preset(w, h);
+                        }
+                    }
+                });
+
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(340.0);
+                    ui.label(egui::RichText::new(lbl_width).size(11.5).color(TEXT_MUTED));
+                    let mut w_val = self.new_project_draft.width;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut w_val)
+                                .range(16..=4096)
+                                .suffix(" px"),
+                        )
+                        .changed()
+                    {
+                        self.new_project_draft.set_width(w_val);
+                    }
 
-                        // Category tabs + preset grid
-                        ui.label(
-                            egui::RichText::new(lbl_presets)
-                                .size(11.0)
-                                .color(TEXT_MUTED),
+                    ui.label(egui::RichText::new("×").color(TEXT_MUTED));
+
+                    ui.label(egui::RichText::new(lbl_height).size(11.5).color(TEXT_MUTED));
+                    let mut h_val = self.new_project_draft.height;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut h_val)
+                                .range(16..=4096)
+                                .suffix(" px"),
+                        )
+                        .changed()
+                    {
+                        self.new_project_draft.set_height(h_val);
+                    }
+
+                    if ui.button("⇄").on_hover_text(lbl_swap).clicked() {
+                        self.new_project_draft.swap_dimensions();
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .toggle_value(&mut self.new_project_draft.aspect_locked, lbl_lock)
+                        .changed()
+                        && self.new_project_draft.aspect_locked
+                    {
+                        self.new_project_draft.aspect_ratio =
+                            f64::from(self.new_project_draft.width)
+                                / f64::from(self.new_project_draft.height.max(1));
+                    }
+
+                    if ui
+                        .selectable_label(!self.new_project_draft.aspect_locked, lbl_free)
+                        .clicked()
+                    {
+                        self.new_project_draft.aspect_locked = false;
+                    }
+                    for (label, rw, rh) in [
+                        ("16:9", 16, 9),
+                        ("9:16", 9, 16),
+                        ("4:3", 4, 3),
+                        ("1:1", 1, 1),
+                    ] {
+                        let target = f64::from(rw) / f64::from(rh);
+                        let selected = self.new_project_draft.aspect_locked
+                            && (self.new_project_draft.aspect_ratio - target).abs() < 0.005;
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.new_project_draft.lock_to_ratio(rw, rh);
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let ratio_str = format_aspect_ratio(
+                            self.new_project_draft.width,
+                            self.new_project_draft.height,
                         );
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            for (idx, cat) in cat_labels.iter().enumerate() {
-                                let selected = self.new_project_draft.preset_category == idx;
-                                if ui.selectable_label(selected, *cat).clicked() {
-                                    self.new_project_draft.preset_category = idx;
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-
-                        let presets: &[(&str, u32, u32, Option<f32>)] =
-                            match self.new_project_draft.preset_category {
-                                0 => &[
-                                    ("Sketch 16:9", 960, 540, Some(12.0)),
-                                    ("HD 720p", 1280, 720, Some(24.0)),
-                                    ("Full HD 1080p", 1920, 1080, Some(24.0)),
-                                    ("2K QHD", 2560, 1440, Some(24.0)),
-                                    ("4K UHD", 3840, 2160, Some(24.0)),
-                                    ("4:3 Classic", 1440, 1080, Some(12.0)),
-                                ],
-                                1 => &[
-                                    ("Shorts / Reels 9:16", 1080, 1920, Some(30.0)),
-                                    ("Vertical HD 9:16", 720, 1280, Some(24.0)),
-                                    ("Portrait 4:5", 1080, 1350, Some(24.0)),
-                                    ("Square 1:1", 1080, 1080, Some(24.0)),
-                                ],
-                                _ => &[
-                                    ("Sprite 64×64", 64, 64, Some(12.0)),
-                                    ("Sprite 128×128", 128, 128, Some(12.0)),
-                                    ("Canvas 256×256", 256, 256, Some(12.0)),
-                                    ("Pixel 16:9", 320, 180, Some(12.0)),
-                                ],
-                            };
-
-                        egui::Frame::NONE
-                            .fill(BG_PANEL_DARK)
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(2))
-                            .inner_margin(egui::Margin::same(6))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for &(name, w, h, rec_fps) in presets {
-                                        let active = self.new_project_draft.width == w
-                                            && self.new_project_draft.height == h;
-                                        let label = format!("{name}\n{w}×{h}");
-                                        let btn = egui::Button::new(
-                                            egui::RichText::new(label).size(10.5),
-                                        )
-                                        .fill(if active { ACCENT_ROW } else { BG_WIDGET })
-                                        .stroke(Stroke::new(
-                                            1.0,
-                                            if active { ACCENT_BLUE } else { BORDER_SUBTLE },
-                                        ))
-                                        .min_size(Vec2::new(102.0, 34.0));
-                                        if ui.add(btn).clicked() {
-                                            self.new_project_draft.apply_preset(w, h);
-                                            if let Some(fps) = rec_fps {
-                                                self.new_project_draft.fps = fps;
-                                            }
-                                        }
-                                    }
-                                });
-                            });
-
-                        ui.add_space(10.0);
-
-                        // Dimensions + Aspect Ratio Lock + Quick Ratio Pills
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lbl_width).size(11.5).color(TEXT_MUTED));
-                            let mut w_val = self.new_project_draft.width;
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut w_val)
-                                        .range(16..=4096)
-                                        .suffix(" px"),
-                                )
-                                .changed()
-                            {
-                                self.new_project_draft.set_width(w_val);
-                            }
-
-                            ui.label(egui::RichText::new("×").color(TEXT_MUTED));
-
-                            ui.label(egui::RichText::new(lbl_height).size(11.5).color(TEXT_MUTED));
-                            let mut h_val = self.new_project_draft.height;
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut h_val)
-                                        .range(16..=4096)
-                                        .suffix(" px"),
-                                )
-                                .changed()
-                            {
-                                self.new_project_draft.set_height(h_val);
-                            }
-
-                            if ui.button("⇄").on_hover_text(lbl_swap).clicked() {
-                                self.new_project_draft.swap_dimensions();
-                            }
-                        });
-
-                        ui.add_space(5.0);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .toggle_value(&mut self.new_project_draft.aspect_locked, lbl_lock)
-                                .changed()
-                                && self.new_project_draft.aspect_locked
-                            {
-                                self.new_project_draft.aspect_ratio =
-                                    f64::from(self.new_project_draft.width)
-                                        / f64::from(self.new_project_draft.height.max(1));
-                            }
-
-                            if ui
-                                .selectable_label(!self.new_project_draft.aspect_locked, lbl_free)
-                                .clicked()
-                            {
-                                self.new_project_draft.aspect_locked = false;
-                            }
-                            for (label, rw, rh) in [
-                                ("16:9", 16, 9),
-                                ("9:16", 9, 16),
-                                ("4:3", 4, 3),
-                                ("1:1", 1, 1),
-                            ] {
-                                let target = f64::from(rw) / f64::from(rh);
-                                let selected = self.new_project_draft.aspect_locked
-                                    && (self.new_project_draft.aspect_ratio - target).abs() < 0.005;
-                                if ui.selectable_label(selected, label).clicked() {
-                                    self.new_project_draft.lock_to_ratio(rw, rh);
-                                }
-                            }
-                        });
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lbl_fps).size(11.5).color(TEXT_MUTED));
-                            ui.add(
-                                egui::DragValue::new(&mut self.new_project_draft.fps)
-                                    .range(1.0..=60.0),
-                            );
-                            for fps_opt in [8.0_f32, 12.0, 24.0, 30.0, 60.0] {
-                                let sel = (self.new_project_draft.fps - fps_opt).abs() < 0.1;
-                                if ui.selectable_label(sel, format!("{fps_opt:.0}")).clicked() {
-                                    self.new_project_draft.fps = fps_opt;
-                                }
-                            }
-                        });
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(lbl_bg).size(11.5).color(TEXT_MUTED));
-                            ui.radio_value(
-                                &mut self.new_project_draft.bg_mode,
-                                NewProjectBg::White,
-                                lbl_white,
-                            );
-                            ui.radio_value(
-                                &mut self.new_project_draft.bg_mode,
-                                NewProjectBg::Dark,
-                                lbl_dark,
-                            );
-                            ui.radio_value(
-                                &mut self.new_project_draft.bg_mode,
-                                NewProjectBg::Transparent,
-                                lbl_trans,
-                            );
-                            ui.radio_value(
-                                &mut self.new_project_draft.bg_mode,
-                                NewProjectBg::Custom,
-                                lbl_custom,
-                            );
-                            if self.new_project_draft.bg_mode == NewProjectBg::Custom {
-                                let c = self.new_project_draft.custom_bg;
-                                let mut c32 = Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
-                                if ui.color_edit_button_srgba(&mut c32).changed() {
-                                    let [r, g, b, a] = c32.to_srgba_unmultiplied();
-                                    self.new_project_draft.custom_bg = Rgba::new(r, g, b, a);
-                                }
-                            }
-                        });
+                        ui.label(
+                            egui::RichText::new(ratio_str)
+                                .monospace()
+                                .size(11.0)
+                                .color(ACCENT_BLUE),
+                        );
                     });
+                });
 
-                    ui.add_space(10.0);
-                    paint_canvas_preview_card(
-                        ui,
-                        &self.new_project_draft,
-                        lbl_preview,
-                        (lbl_landscape, lbl_portrait, lbl_square),
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(lbl_fps).size(11.5).color(TEXT_MUTED));
+                    ui.add(egui::DragValue::new(&mut self.new_project_draft.fps).range(1.0..=60.0));
+                    for fps_opt in [12.0_f32, 24.0, 30.0, 60.0] {
+                        let sel = (self.new_project_draft.fps - fps_opt).abs() < 0.1;
+                        if ui.selectable_label(sel, format!("{fps_opt:.0}")).clicked() {
+                            self.new_project_draft.fps = fps_opt;
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(lbl_bg).size(11.5).color(TEXT_MUTED));
+                    ui.radio_value(
+                        &mut self.new_project_draft.bg_mode,
+                        NewProjectBg::White,
+                        lbl_white,
                     );
+                    ui.radio_value(
+                        &mut self.new_project_draft.bg_mode,
+                        NewProjectBg::Dark,
+                        lbl_dark,
+                    );
+                    ui.radio_value(
+                        &mut self.new_project_draft.bg_mode,
+                        NewProjectBg::Transparent,
+                        lbl_trans,
+                    );
+                    ui.radio_value(
+                        &mut self.new_project_draft.bg_mode,
+                        NewProjectBg::Custom,
+                        lbl_custom,
+                    );
+                    if self.new_project_draft.bg_mode == NewProjectBg::Custom {
+                        let c = self.new_project_draft.custom_bg;
+                        let mut c32 = Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
+                        if ui.color_edit_button_srgba(&mut c32).changed() {
+                            let [r, g, b, a] = c32.to_srgba_unmultiplied();
+                            self.new_project_draft.custom_bg = Rgba::new(r, g, b, a);
+                        }
+                    }
                 });
 
                 ui.add_space(12.0);
-                ui.separator();
-                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
                             egui::Button::new(lbl_create)
                                 .selected(true)
-                                .min_size(Vec2::new(88.0, 26.0)),
+                                .min_size(Vec2::new(82.0, 24.0)),
                         )
                         .clicked()
                     {
                         trigger_create = true;
                     }
                     if ui
-                        .add(egui::Button::new(lbl_cancel).min_size(Vec2::new(78.0, 26.0)))
+                        .add(egui::Button::new(lbl_cancel).min_size(Vec2::new(76.0, 24.0)))
                         .clicked()
                     {
                         trigger_cancel = true;
@@ -860,114 +793,6 @@ fn export_mp4_via_ffmpeg(
         let tail = stderr.lines().last().unwrap_or("ffmpeg exited with error");
         Err(format!("FFmpeg error: {tail}"))
     }
-}
-
-fn paint_canvas_preview_card(
-    ui: &mut egui::Ui,
-    draft: &NewProjectDraft,
-    header_label: &str,
-    orientations: (&str, &str, &str),
-) {
-    let (landscape, portrait, square) = orientations;
-    egui::Frame::NONE
-        .fill(BG_PANEL_DARK)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(2))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(184.0);
-            ui.label(
-                egui::RichText::new(header_label)
-                    .size(11.0)
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(6.0);
-
-            let (box_rect, _) =
-                ui.allocate_exact_size(Vec2::new(180.0, 140.0), egui::Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(box_rect, 2.0, Color32::from_rgb(20, 22, 26));
-
-            let w = draft.width.max(1) as f32;
-            let h = draft.height.max(1) as f32;
-            let max_span = 122.0;
-            let scale = (max_span / w).min(max_span / h);
-            let canvas_rect = Rect::from_center_size(
-                box_rect.center(),
-                Vec2::new((w * scale).max(6.0), (h * scale).max(6.0)),
-            );
-
-            let bg = draft.background_rgba();
-            if bg.a == 0 {
-                // Draw crisp checkerboard inside transparent preview frame
-                painter.rect_filled(canvas_rect, 0.0, Color32::from_rgb(205, 208, 214));
-                let tile = 8.0;
-                let cols = (canvas_rect.width() / tile).ceil() as i32;
-                let rows = (canvas_rect.height() / tile).ceil() as i32;
-                for r in 0..rows {
-                    for c in 0..cols {
-                        if (r + c) % 2 == 1 {
-                            let tr = Rect::from_min_max(
-                                Pos2::new(
-                                    canvas_rect.left() + c as f32 * tile,
-                                    canvas_rect.top() + r as f32 * tile,
-                                ),
-                                Pos2::new(
-                                    (canvas_rect.left() + (c + 1) as f32 * tile)
-                                        .min(canvas_rect.right()),
-                                    (canvas_rect.top() + (r + 1) as f32 * tile)
-                                        .min(canvas_rect.bottom()),
-                                ),
-                            );
-                            painter.rect_filled(tr, 0.0, Color32::from_rgb(154, 158, 166));
-                        }
-                    }
-                }
-            } else {
-                painter.rect_filled(
-                    canvas_rect,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(bg.r, bg.g, bg.b, bg.a),
-                );
-            }
-            painter.rect_stroke(
-                canvas_rect,
-                0.0,
-                Stroke::new(1.0, ACCENT_BLUE),
-                egui::StrokeKind::Outside,
-            );
-
-            ui.add_space(6.0);
-            let ratio_str = format_aspect_ratio(draft.width, draft.height);
-            let orient = if draft.width > draft.height {
-                landscape
-            } else if draft.height > draft.width {
-                portrait
-            } else {
-                square
-            };
-            let mb_per_cel =
-                (f64::from(draft.width) * f64::from(draft.height) * 4.0) / (1024.0 * 1024.0);
-
-            ui.label(
-                egui::RichText::new(format!("{} × {} px", draft.width, draft.height))
-                    .strong()
-                    .monospace()
-                    .size(12.0)
-                    .color(TEXT_PRIMARY),
-            );
-            ui.label(
-                egui::RichText::new(format!("{ratio_str}  ·  {orient}"))
-                    .size(11.0)
-                    .color(ACCENT_BLUE),
-            );
-            ui.label(
-                egui::RichText::new(format!("{mb_per_cel:.2} MB / cel · {:.0} fps", draft.fps))
-                    .monospace()
-                    .size(10.5)
-                    .color(TEXT_MUTED),
-            );
-        });
 }
 
 fn format_aspect_ratio(w: u32, h: u32) -> String {
