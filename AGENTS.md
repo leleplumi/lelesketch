@@ -62,4 +62,4 @@ All repository documentation, code comments, and commit history are written in *
 - [x] **Repo documentation language:** English (app UI supports runtime switching between `en` and `pt-BR`)
 - [x] **Primary Rust UI / rendering stack:** `eframe` (`egui` + `wgpu`)
 - [x] **Canvas model:** Raster / bitmap per timeline layer track & cel — see [ADR 0003](docs/decisions/0003-timeline-layers-and-tools.md)
-- [ ] **Project `.lele` file format & Windows Ink stylus pressure:** `TBD` (Phases 2–3)
+- [x] **Project `.lele` file format & media export:** `LELE1` binary + gzip-compressed cels/audio (`io.rs`), `rodio` audio playback, and PNG/GIF/WAV/FFmpeg-MP4 export

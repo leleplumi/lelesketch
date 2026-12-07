@@ -342,6 +342,116 @@ impl Language {
             (Self::PtBr, TextKey::PixelatedTooltip) => {
                 "Desativa a suavização de borda (meio-tom) para traços pixelados nítidos"
             }
+
+            (Self::En, TextKey::FileMenu) => "File",
+            (Self::PtBr, TextKey::FileMenu) => "Arquivo",
+
+            (Self::En, TextKey::NewProject) => "New Project...",
+            (Self::PtBr, TextKey::NewProject) => "Novo Projeto...",
+
+            (Self::En, TextKey::OpenProject) => "Open Project...",
+            (Self::PtBr, TextKey::OpenProject) => "Abrir Projeto...",
+
+            (Self::En, TextKey::SaveProject) => "Save",
+            (Self::PtBr, TextKey::SaveProject) => "Salvar",
+
+            (Self::En, TextKey::SaveProjectAs) => "Save As...",
+            (Self::PtBr, TextKey::SaveProjectAs) => "Salvar Como...",
+
+            (Self::En, TextKey::ImportImage) => "Import Image Layer...",
+            (Self::PtBr, TextKey::ImportImage) => "Importar Imagem como Camada...",
+
+            (Self::En, TextKey::ImportAudio) => "Import Audio Track...",
+            (Self::PtBr, TextKey::ImportAudio) => "Importar Áudio...",
+
+            (Self::En, TextKey::ExportMenu) => "Export...",
+            (Self::PtBr, TextKey::ExportMenu) => "Exportar...",
+
+            (Self::En, TextKey::Create) => "Create",
+            (Self::PtBr, TextKey::Create) => "Criar",
+
+            (Self::En, TextKey::Width) => "Width",
+            (Self::PtBr, TextKey::Width) => "Largura",
+
+            (Self::En, TextKey::Height) => "Height",
+            (Self::PtBr, TextKey::Height) => "Altura",
+
+            (Self::En, TextKey::BackgroundLabel) => "Background",
+            (Self::PtBr, TextKey::BackgroundLabel) => "Fundo",
+
+            (Self::En, TextKey::WhiteBg) => "White",
+            (Self::PtBr, TextKey::WhiteBg) => "Branco",
+
+            (Self::En, TextKey::TransparentBg) => "Transparent",
+            (Self::PtBr, TextKey::TransparentBg) => "Transparente",
+
+            (Self::En, TextKey::ExportFormat) => "Format",
+            (Self::PtBr, TextKey::ExportFormat) => "Formato",
+
+            (Self::En, TextKey::FormatPng) => "Single Frame (PNG)",
+            (Self::PtBr, TextKey::FormatPng) => "Quadro Atual (PNG)",
+
+            (Self::En, TextKey::FormatPngSeq) => "PNG Image Sequence",
+            (Self::PtBr, TextKey::FormatPngSeq) => "Sequência de Imagens (PNG)",
+
+            (Self::En, TextKey::FormatGif) => "Animated GIF",
+            (Self::PtBr, TextKey::FormatGif) => "GIF Animado",
+
+            (Self::En, TextKey::FormatMp4) => "Video (MP4 / FFmpeg)",
+            (Self::PtBr, TextKey::FormatMp4) => "Vídeo (MP4 / FFmpeg)",
+
+            (Self::En, TextKey::FormatWav) => "Audio Track (WAV)",
+            (Self::PtBr, TextKey::FormatWav) => "Faixa de Áudio (WAV)",
+
+            (Self::En, TextKey::ExportScale) => "Scale",
+            (Self::PtBr, TextKey::ExportScale) => "Escala",
+
+            (Self::En, TextKey::NearestScale) => "Crisp Pixel Scale (Nearest)",
+            (Self::PtBr, TextKey::NearestScale) => "Escala Pixelada Nítida (Nearest)",
+
+            (Self::En, TextKey::ExpandHolds) => "Expand Frame Holds",
+            (Self::PtBr, TextKey::ExpandHolds) => "Expandir Duração dos Quadros (Hold)",
+
+            (Self::En, TextKey::IncludeAudio) => "Include Audio Track",
+            (Self::PtBr, TextKey::IncludeAudio) => "Incluir Faixa de Áudio",
+
+            (Self::En, TextKey::FfmpegMissing) => {
+                "FFmpeg was not found in PATH (required for MP4 export)"
+            }
+            (Self::PtBr, TextKey::FfmpegMissing) => {
+                "FFmpeg não encontrado no PATH (necessário para exportar MP4)"
+            }
+
+            (Self::En, TextKey::ExportAction) => "Export",
+            (Self::PtBr, TextKey::ExportAction) => "Exportar",
+
+            (Self::En, TextKey::SoundPanel) => "Audio",
+            (Self::PtBr, TextKey::SoundPanel) => "Som",
+
+            (Self::En, TextKey::NoAudioLoaded) => {
+                "No audio track loaded — click Import to add WAV, MP3, OGG or FLAC"
+            }
+            (Self::PtBr, TextKey::NoAudioLoaded) => {
+                "Nenhum áudio carregado — clique em Importar para adicionar WAV, MP3, OGG ou FLAC"
+            }
+
+            (Self::En, TextKey::Volume) => "Volume",
+            (Self::PtBr, TextKey::Volume) => "Volume",
+
+            (Self::En, TextKey::Mute) => "Mute",
+            (Self::PtBr, TextKey::Mute) => "Silenciar",
+
+            (Self::En, TextKey::AudioOffset) => "Offset (frames)",
+            (Self::PtBr, TextKey::AudioOffset) => "Atraso (quadros)",
+
+            (Self::En, TextKey::RemoveAudio) => "Remove Audio",
+            (Self::PtBr, TextKey::RemoveAudio) => "Remover Áudio",
+
+            (Self::En, TextKey::LoopLabel) => "Loop",
+            (Self::PtBr, TextKey::LoopLabel) => "Loop",
+
+            (Self::En, TextKey::PresetsLabel) => "Presets",
+            (Self::PtBr, TextKey::PresetsLabel) => "Predefinições",
         }
     }
 }
@@ -439,6 +549,40 @@ pub enum TextKey {
     Pixelated,
     PixelatedShort,
     PixelatedTooltip,
+    FileMenu,
+    NewProject,
+    OpenProject,
+    SaveProject,
+    SaveProjectAs,
+    ImportImage,
+    ImportAudio,
+    ExportMenu,
+    Create,
+    Width,
+    Height,
+    BackgroundLabel,
+    WhiteBg,
+    TransparentBg,
+    ExportFormat,
+    FormatPng,
+    FormatPngSeq,
+    FormatGif,
+    FormatMp4,
+    FormatWav,
+    ExportScale,
+    NearestScale,
+    ExpandHolds,
+    IncludeAudio,
+    FfmpegMissing,
+    ExportAction,
+    SoundPanel,
+    NoAudioLoaded,
+    Volume,
+    Mute,
+    AudioOffset,
+    RemoveAudio,
+    LoopLabel,
+    PresetsLabel,
 }
 
 #[cfg(test)]

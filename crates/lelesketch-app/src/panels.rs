@@ -1,7 +1,7 @@
 //! Right dockers (Color Selector, Layer Tracks, Brush Presets) and multi-track Dope-Sheet Timeline.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use lelesketch_core::{BlendMode, BrushPreset, Rgba, TextKey};
+use lelesketch_core::{AudioTrack, BlendMode, BrushPreset, PEAKS_PER_SECOND, Rgba, TextKey};
 
 use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{
@@ -663,13 +663,7 @@ impl LelesketchApp {
                             if icon_button(ui, play_icon, 22.0, self.is_playing, true, play_tip)
                                 .clicked()
                             {
-                                self.commit_floating_transform();
-                                self.is_playing = !self.is_playing;
-                                self.is_drawing = false;
-                                self.stroke_p0 = None;
-                                self.stroke_p1 = None;
-                                self.playback_accumulator = 0.0;
-                                self.invalidate_full_canvas();
+                                self.toggle_playback();
                             }
 
                             if icon_button(
@@ -761,9 +755,16 @@ impl LelesketchApp {
                             {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
+                                self.audio_player.stop();
                                 self.project.delete_active_frame();
                                 self.invalidate_full_canvas();
                             }
+
+                            ui.separator();
+                            let loop_lbl = self.t(TextKey::LoopLabel);
+                            ui.toggle_value(&mut self.project.loop_enabled, loop_lbl);
+                            let sound_lbl = self.t(TextKey::SoundPanel);
+                            ui.toggle_value(&mut self.sound_panel_open, sound_lbl);
 
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -778,7 +779,7 @@ impl LelesketchApp {
                         });
                     });
 
-                // Multi-layer dope-sheet timeline grid
+                // Multi-layer dope-sheet timeline + aligned Sound Track grid
                 egui::Frame::NONE
                     .fill(BG_PANEL_DARK)
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE))
@@ -786,6 +787,7 @@ impl LelesketchApp {
                         let label_col_w = 108.0;
                         let cell_unit_w = 32.0;
                         let ruler_h = 20.0;
+                        let sound_row_h = if self.sound_panel_open { 34.0 } else { 0.0 };
                         let row_h = 24.0;
                         let layer_count = self.project.layers.len();
                         let total_ticks: u32 =
@@ -793,22 +795,28 @@ impl LelesketchApp {
                         let display_cols = (total_ticks + 2).max(24);
                         let grid_w = (label_col_w + display_cols as f32 * cell_unit_w)
                             .max(ui.available_width());
-                        let total_h = ruler_h + (layer_count as f32 * row_h).max(48.0);
+                        let total_h =
+                            ruler_h + sound_row_h + (layer_count as f32 * row_h).max(48.0);
 
                         egui::ScrollArea::both()
                             .id_salt("timeline_grid_scroll")
-                            .max_height(96.0)
+                            .max_height(if self.sound_panel_open { 134.0 } else { 96.0 })
                             .show(ui, |ui| {
                                 let (grid_rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(grid_w, total_h),
                                     Sense::click_and_drag(),
                                 );
 
-                                // Ruler & column geometry
+                                // Ruler, Sound track & column geometry
                                 let ruler_rect = Rect::from_min_size(
                                     grid_rect.min,
                                     Vec2::new(grid_rect.width(), ruler_h),
                                 );
+                                let audio_rect = Rect::from_min_size(
+                                    Pos2::new(grid_rect.left(), ruler_rect.bottom()),
+                                    Vec2::new(grid_rect.width(), sound_row_h),
+                                );
+                                let layers_top = audio_rect.bottom();
                                 let label_col = Rect::from_min_size(
                                     grid_rect.min,
                                     Vec2::new(label_col_w, grid_rect.height()),
@@ -828,7 +836,7 @@ impl LelesketchApp {
                                 }
                                 let add_slot_x = tracks_left + cursor_tick as f32 * cell_unit_w;
 
-                                // Interactive timeline drag handling (Ruler scrub / Drag-to-Hold / Drag-to-Reorder)
+                                // Interactive timeline drag handling (Ruler scrub / Audio waveform offset / Drag-to-Hold / Drag-to-Reorder)
                                 let primary_down = ui.input(|i| i.pointer.primary_down());
                                 let pointer_pos = ui.input(|i| i.pointer.interact_pos());
 
@@ -837,7 +845,15 @@ impl LelesketchApp {
                                 {
                                     if ruler_rect.contains(pos) && pos.x >= tracks_left {
                                         self.timeline_scrubbing = true;
-                                    } else if pos.x >= tracks_left {
+                                    } else if self.sound_panel_open
+                                        && audio_rect.contains(pos)
+                                        && pos.x >= tracks_left
+                                    {
+                                        if let Some(audio) = &self.project.audio {
+                                            self.audio_offset_drag =
+                                                Some((pos.x, audio.offset_frames));
+                                        }
+                                    } else if pos.x >= tracks_left && pos.y >= layers_top {
                                         // Check right-edge resize handles first
                                         let mut hit_hold = None;
                                         let mut hit_body = None;
@@ -857,11 +873,26 @@ impl LelesketchApp {
                                         if let Some(drag) = hit_hold {
                                             self.timeline_hold_drag = Some(drag);
                                             self.is_playing = false;
+                                            self.audio_player.stop();
                                         } else if let Some(f_idx) = hit_body {
                                             self.timeline_reorder_drag = Some(f_idx);
                                             self.is_playing = false;
+                                            self.audio_player.stop();
                                         }
                                     }
+                                }
+
+                                if let Some((start_x, orig_offset)) = self.audio_offset_drag
+                                    && primary_down
+                                    && let Some(pos) = pointer_pos
+                                {
+                                    let delta_frames =
+                                        ((pos.x - start_x) / cell_unit_w).round() as i32;
+                                    if let Some(audio) = &mut self.project.audio {
+                                        audio.offset_frames =
+                                            (orig_offset + delta_frames).clamp(-600, 600);
+                                    }
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                 }
 
                                 if self.timeline_scrubbing
@@ -873,6 +904,7 @@ impl LelesketchApp {
                                             if self.project.active_frame != f_idx {
                                                 self.commit_floating_transform();
                                                 self.is_playing = false;
+                                                self.audio_player.stop();
                                                 self.project.active_frame = f_idx;
                                                 self.invalidate_full_canvas();
                                             }
@@ -922,6 +954,7 @@ impl LelesketchApp {
                                     self.timeline_scrubbing = false;
                                     self.timeline_hold_drag = None;
                                     self.timeline_reorder_drag = None;
+                                    self.audio_offset_drag = None;
                                 }
 
                                 // Recompute spans if hold drag changed frame_holds this frame
@@ -993,23 +1026,42 @@ impl LelesketchApp {
                                 let hover_pos = resp.hover_pos();
                                 let mut clicked_target: Option<(usize, usize)> = None;
                                 let mut clicked_ruler_frame: Option<usize> = None;
+                                let mut clicked_audio_import = false;
 
                                 if resp.clicked()
                                     && let Some(pos) = resp.interact_pointer_pos()
-                                    && ruler_rect.contains(pos)
-                                    && pos.x >= tracks_left
                                 {
-                                    for &(f_idx, fx, fw, _) in &frame_spans {
-                                        if pos.x >= fx && pos.x < fx + fw {
-                                            clicked_ruler_frame = Some(f_idx);
-                                            break;
+                                    if ruler_rect.contains(pos) && pos.x >= tracks_left {
+                                        for &(f_idx, fx, fw, _) in &frame_spans {
+                                            if pos.x >= fx && pos.x < fx + fw {
+                                                clicked_ruler_frame = Some(f_idx);
+                                                break;
+                                            }
                                         }
+                                    } else if self.sound_panel_open
+                                        && self.project.audio.is_none()
+                                        && audio_rect.contains(pos)
+                                        && pos.x >= tracks_left
+                                    {
+                                        clicked_audio_import = true;
                                     }
+                                }
+
+                                if self.sound_panel_open {
+                                    paint_audio_track_row(
+                                        painter,
+                                        audio_rect,
+                                        (label_col_w, cell_unit_w),
+                                        self.project.fps,
+                                        self.project.audio.as_ref(),
+                                        self.t(TextKey::SoundPanel),
+                                        self.t(TextKey::NoAudioLoaded),
+                                    );
                                 }
 
                                 for (row_pos, layer_idx) in (0..layer_count).rev().enumerate() {
                                     let layer = &self.project.layers[layer_idx];
-                                    let row_top = ruler_rect.bottom() + row_pos as f32 * row_h;
+                                    let row_top = layers_top + row_pos as f32 * row_h;
                                     let row_rect = Rect::from_min_size(
                                         Pos2::new(grid_rect.left(), row_top),
                                         Vec2::new(grid_rect.width(), row_h),
@@ -1082,8 +1134,7 @@ impl LelesketchApp {
 
                                         // Right-edge hold resize grip indicator
                                         let edge_hovered = hover_pos.is_some_and(|hp| {
-                                            (hp.x - (fx + fw)).abs() <= 6.0
-                                                && hp.y >= ruler_rect.bottom()
+                                            (hp.x - (fx + fw)).abs() <= 6.0 && hp.y >= layers_top
                                         });
                                         if edge_hovered
                                             || self.timeline_hold_drag.is_some_and(|d| d.0 == f_idx)
@@ -1209,27 +1260,48 @@ impl LelesketchApp {
                                 {
                                     painter.line_segment(
                                         [
-                                            Pos2::new(tx, ruler_rect.bottom()),
+                                            Pos2::new(tx, layers_top),
                                             Pos2::new(tx, grid_rect.bottom()),
                                         ],
                                         Stroke::new(2.0, ACCENT_BLUE),
                                     );
                                 }
 
-                                if clicked_ruler_frame == Some(usize::MAX) {
+                                // Playhead vertical line spanning ruler, sound track, and layers
+                                if let Some(&(_, px, _, _)) =
+                                    frame_spans.get(self.project.active_frame)
+                                {
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(px + 0.5, ruler_rect.bottom()),
+                                            Pos2::new(px + 0.5, grid_rect.bottom()),
+                                        ],
+                                        Stroke::new(
+                                            1.2,
+                                            Color32::from_rgba_unmultiplied(61, 174, 233, 175),
+                                        ),
+                                    );
+                                }
+
+                                if clicked_audio_import {
+                                    self.import_audio_dialog();
+                                } else if clicked_ruler_frame == Some(usize::MAX) {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
+                                    self.audio_player.stop();
                                     self.project.active_frame = self.project.frame_count() - 1;
                                     self.project.add_frame_after_active();
                                     self.invalidate_full_canvas();
                                 } else if let Some(f_idx) = clicked_ruler_frame {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
+                                    self.audio_player.stop();
                                     self.project.active_frame = f_idx;
                                     self.invalidate_full_canvas();
                                 } else if let Some((l_idx, f_idx)) = clicked_target {
                                     self.commit_floating_transform();
                                     self.is_playing = false;
+                                    self.audio_player.stop();
                                     self.project.active_layer = l_idx;
                                     self.project.active_frame = f_idx;
                                     self.invalidate_full_canvas();
@@ -1285,6 +1357,10 @@ impl LelesketchApp {
                                 });
                             });
                     });
+
+                if self.sound_panel_open {
+                    self.render_sound_controls_strip(ui);
+                }
             });
         let tl_rect = panel_resp.response.rect;
         self.timeline_panel_rect = Some(tl_rect);
@@ -1295,6 +1371,206 @@ impl LelesketchApp {
                     .is_some_and(|p| tl_rect.contains(p))
         }) {
             self.last_region = WorkRegion::Timeline;
+        }
+    }
+
+    fn render_sound_controls_strip(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::NONE
+            .fill(BG_PANEL)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(self.t(TextKey::SoundPanel))
+                            .strong()
+                            .size(11.0)
+                            .color(ACCENT_BLUE),
+                    );
+                    if ui
+                        .add(
+                            egui::Button::new(self.t(TextKey::ImportAudio))
+                                .min_size(Vec2::new(0.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        self.import_audio_dialog();
+                    }
+
+                    let mut remove_audio = false;
+                    let fps = self.project.fps.max(1.0);
+                    let mute_lbl = self.t(TextKey::Mute);
+                    let vol_lbl = self.t(TextKey::Volume);
+                    let offset_lbl = self.t(TextKey::AudioOffset);
+                    let remove_lbl = self.t(TextKey::RemoveAudio);
+                    let empty_lbl = self.t(TextKey::NoAudioLoaded);
+
+                    if let Some(audio) = &mut self.project.audio {
+                        ui.separator();
+                        let dur = audio.duration_secs();
+                        ui.label(
+                            egui::RichText::new(format!("{} ({dur:.1}s)", audio.name))
+                                .size(11.0)
+                                .color(TEXT_PRIMARY),
+                        );
+
+                        ui.toggle_value(&mut audio.muted, mute_lbl);
+
+                        let mut vol_pct = audio.volume * 100.0;
+                        let vol_txt = format!("{:.0}%", vol_pct);
+                        if scrub_bar(
+                            ui,
+                            Vec2::new(104.0, 20.0),
+                            vol_lbl,
+                            &vol_txt,
+                            &mut vol_pct,
+                            0.0..=150.0,
+                        ) {
+                            audio.volume = (vol_pct / 100.0).clamp(0.0, 1.5);
+                        }
+
+                        ui.label(egui::RichText::new(offset_lbl).size(11.0).color(TEXT_MUTED));
+                        ui.add(
+                            egui::DragValue::new(&mut audio.offset_frames)
+                                .range(-600..=600)
+                                .suffix("f"),
+                        );
+                        let offset_s = f64::from(audio.offset_frames) / f64::from(fps);
+                        ui.label(
+                            egui::RichText::new(format!("({offset_s:+.2}s)"))
+                                .monospace()
+                                .size(10.5)
+                                .color(TEXT_MUTED),
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new(remove_lbl).min_size(Vec2::new(0.0, 20.0)))
+                                .clicked()
+                            {
+                                remove_audio = true;
+                            }
+                        });
+                    } else {
+                        ui.separator();
+                        ui.label(egui::RichText::new(empty_lbl).size(11.0).color(TEXT_MUTED));
+                    }
+
+                    if remove_audio {
+                        self.audio_player.stop();
+                        self.project.audio = None;
+                    }
+                });
+            });
+    }
+}
+
+fn paint_audio_track_row(
+    painter: &egui::Painter,
+    audio_rect: Rect,
+    track_geom: (f32, f32),
+    fps: f32,
+    audio: Option<&AudioTrack>,
+    title: &str,
+    empty_hint: &str,
+) {
+    let (label_col_w, cell_unit_w) = track_geom;
+    let tracks_left = audio_rect.left() + label_col_w;
+    painter.rect_filled(
+        Rect::from_min_size(
+            audio_rect.min,
+            Vec2::new(label_col_w - 1.0, audio_rect.height()),
+        ),
+        0.0,
+        Color32::from_rgb(28, 36, 44),
+    );
+    painter.text(
+        Pos2::new(audio_rect.left() + 8.0, audio_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(11.0),
+        ACCENT_BLUE,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(audio_rect.left(), audio_rect.bottom()),
+            Pos2::new(audio_rect.right(), audio_rect.bottom()),
+        ],
+        Stroke::new(1.0, BORDER_SUBTLE),
+    );
+
+    let lane_rect = Rect::from_min_max(
+        Pos2::new(tracks_left, audio_rect.top() + 2.0),
+        Pos2::new(audio_rect.right(), audio_rect.bottom() - 2.0),
+    );
+
+    let Some(track) = audio else {
+        painter.text(
+            Pos2::new(lane_rect.left() + 8.0, lane_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            empty_hint,
+            egui::FontId::proportional(10.5),
+            TEXT_MUTED,
+        );
+        return;
+    };
+
+    let offset_px = track.offset_frames as f32 * cell_unit_w;
+    let clip_x = tracks_left + offset_px;
+    let clip_w = (track.duration_secs() as f32 * fps.max(1.0) * cell_unit_w).max(10.0);
+    let clip_rect = Rect::from_min_size(
+        Pos2::new(clip_x, lane_rect.top()),
+        Vec2::new(clip_w, lane_rect.height()),
+    );
+    let visible_clip = clip_rect.intersect(lane_rect);
+    if !visible_clip.is_positive() {
+        return;
+    }
+
+    let bg = if track.muted {
+        Color32::from_rgb(42, 44, 50)
+    } else {
+        Color32::from_rgb(24, 52, 68)
+    };
+    let border = if track.muted {
+        BORDER_SUBTLE
+    } else {
+        ACCENT_BLUE
+    };
+    painter.rect(
+        visible_clip,
+        2.0,
+        bg,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let mid_y = visible_clip.center().y;
+    let half_h = (visible_clip.height() * 0.44).max(2.0);
+    let wave_color = if track.muted {
+        TEXT_MUTED
+    } else {
+        Color32::from_rgb(102, 204, 245)
+    };
+    let gain = track.volume.clamp(0.0, 1.5);
+    let px_start = visible_clip.left().floor() as i32;
+    let px_end = visible_clip.right().ceil() as i32;
+    let px_per_sec = fps.max(1.0) * cell_unit_w;
+
+    for px in px_start..px_end {
+        let secs = ((px as f32 + 0.5) - clip_x) / px_per_sec;
+        if secs < 0.0 {
+            continue;
+        }
+        let bucket = (secs * PEAKS_PER_SECOND as f32).floor() as usize;
+        if let Some(&(min_v, max_v)) = track.peaks.get(bucket) {
+            let y0 = mid_y - (max_v * gain).clamp(-1.0, 1.0) * half_h;
+            let y1 = mid_y - (min_v * gain).clamp(-1.0, 1.0) * half_h;
+            let x = px as f32 + 0.5;
+            painter.line_segment(
+                [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
+                Stroke::new(1.0, wave_color),
+            );
         }
     }
 }

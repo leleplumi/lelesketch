@@ -1,6 +1,8 @@
 //! Desktop UI shell for `lelesketch` powered by `eframe` (`egui` + `wgpu`).
 
+mod audio_player;
 mod color_wheel;
+mod file_ui;
 mod icons;
 mod panels;
 mod popup;
@@ -161,6 +163,14 @@ pub(crate) struct LelesketchApp {
     last_viewport_center: Pos2,
     last_base_scale: f32,
     scrub_zoom_anchor: Option<Pos2>,
+    pub(crate) audio_player: audio_player::AudioPlaybackEngine,
+    pub(crate) sound_panel_open: bool,
+    pub(crate) audio_offset_drag: Option<(f32, i32)>,
+    pub(crate) new_project_open: bool,
+    pub(crate) new_project_draft: file_ui::NewProjectDraft,
+    pub(crate) export_dialog: file_ui::ExportDialogState,
+    pub(crate) current_project_path: Option<std::path::PathBuf>,
+    pub(crate) status_notice: Option<(String, bool)>,
 }
 
 impl LelesketchApp {
@@ -257,6 +267,14 @@ impl LelesketchApp {
             last_viewport_center: Pos2::ZERO,
             last_base_scale: 1.0,
             scrub_zoom_anchor: None,
+            audio_player: audio_player::AudioPlaybackEngine::new(),
+            sound_panel_open: false,
+            audio_offset_drag: None,
+            new_project_open: false,
+            new_project_draft: file_ui::NewProjectDraft::default(),
+            export_dialog: file_ui::ExportDialogState::new(),
+            current_project_path: None,
+            status_notice: None,
         }
     }
 
@@ -749,6 +767,7 @@ impl LelesketchApp {
             space_down,
             space_pressed_clean,
             ctrl_y_pressed,
+            file_cmd,
             arrow_nudge,
             actions,
         ) = ctx.input(|i| {
@@ -758,6 +777,15 @@ impl LelesketchApp {
                 && !i.modifiers.alt
                 && i.key_pressed(egui::Key::Y)
                 && !self.shortcuts.has_binding(egui::Key::Y, true, false, false);
+            let fcmd = if cmd && !i.modifiers.alt && i.key_pressed(egui::Key::S) {
+                Some(if i.modifiers.shift { 2 } else { 1 })
+            } else if cmd && !i.modifiers.shift && !i.modifiers.alt && i.key_pressed(egui::Key::O) {
+                Some(3)
+            } else if cmd && i.modifiers.shift && !i.modifiers.alt && i.key_pressed(egui::Key::E) {
+                Some(4)
+            } else {
+                None
+            };
             let mut dx = 0_i32;
             let mut dy = 0_i32;
             if i.key_pressed(egui::Key::ArrowLeft) {
@@ -783,6 +811,7 @@ impl LelesketchApp {
                 i.key_down(egui::Key::Space),
                 i.key_pressed(egui::Key::Space) && i.modifiers.is_none(),
                 ctrl_y,
+                fcmd,
                 nudge,
                 self.shortcuts.triggered(i),
             )
@@ -827,6 +856,16 @@ impl LelesketchApp {
 
         if ctrl_y_pressed {
             self.perform_redo();
+        }
+        match file_cmd {
+            Some(1) => self.save_project_dialog(false),
+            Some(2) => self.save_project_dialog(true),
+            Some(3) => self.open_project_dialog(),
+            Some(4) => {
+                self.export_dialog.ffmpeg_available = file_ui::is_ffmpeg_available();
+                self.export_dialog.open = true;
+            }
+            _ => {}
         }
 
         for action in actions {
@@ -930,46 +969,64 @@ impl LelesketchApp {
                     self.invalidate_full_canvas();
                 }
             }
-            AppAction::PlayPause => {
-                self.commit_floating_transform();
-                self.is_playing = !self.is_playing;
-                self.is_drawing = false;
-                self.stroke_p0 = None;
-                self.stroke_p1 = None;
-                self.playback_accumulator = 0.0;
-                self.invalidate_full_canvas();
-            }
+            AppAction::PlayPause => self.toggle_playback(),
             AppAction::PrevFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
+                self.audio_player.stop();
                 self.project.step_prev_frame();
                 self.invalidate_full_canvas();
             }
             AppAction::NextFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
+                self.audio_player.stop();
                 self.project.step_next_frame();
                 self.invalidate_full_canvas();
             }
             AppAction::AddFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
+                self.audio_player.stop();
                 self.project.add_frame_after_active();
                 self.invalidate_full_canvas();
             }
             AppAction::NewKeyframe => {
                 self.commit_floating_transform();
                 self.is_playing = false;
+                self.audio_player.stop();
                 self.project.insert_blank_keyframe();
                 self.invalidate_full_canvas();
             }
             AppAction::DuplicateFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
+                self.audio_player.stop();
                 self.project.duplicate_active_frame();
                 self.invalidate_full_canvas();
             }
         }
+    }
+
+    pub(crate) fn toggle_playback(&mut self) {
+        self.commit_floating_transform();
+        self.is_playing = !self.is_playing;
+        self.is_drawing = false;
+        self.stroke_p0 = None;
+        self.stroke_p1 = None;
+        self.playback_accumulator = 0.0;
+        if self.is_playing {
+            if let Some(audio) = &self.project.audio {
+                let start_secs =
+                    f64::from(self.project.frame_start_exposure(self.project.active_frame))
+                        / f64::from(self.project.fps.max(1.0));
+                self.audio_player
+                    .start_at(audio, start_secs, self.project.fps);
+            }
+        } else {
+            self.audio_player.stop();
+        }
+        self.invalidate_full_canvas();
     }
 
     fn advance_playback(&mut self, ctx: &egui::Context) {
@@ -990,7 +1047,19 @@ impl LelesketchApp {
         self.playback_accumulator += dt;
         if self.playback_accumulator >= frame_duration {
             self.playback_accumulator -= frame_duration;
+            let at_last = self.project.active_frame + 1 >= self.project.frame_count();
+            if at_last && !self.project.loop_enabled {
+                self.is_playing = false;
+                self.audio_player.stop();
+                self.invalidate_full_canvas();
+                return;
+            }
             self.project.step_next_frame();
+            if self.project.active_frame == 0
+                && let Some(audio) = &self.project.audio
+            {
+                self.audio_player.start_at(audio, 0.0, self.project.fps);
+            }
             self.invalidate_full_canvas();
         }
         ctx.request_repaint();
@@ -1152,6 +1221,8 @@ impl LelesketchApp {
                             .size(13.0)
                             .color(TEXT_PRIMARY),
                     );
+                    ui.separator();
+                    self.render_file_menu(ui);
                     ui.separator();
 
                     let undo_tip = format!("{} (Ctrl+Z)", self.t(TextKey::Undo));
@@ -1663,6 +1734,29 @@ impl LelesketchApp {
                         .size(11.0)
                         .color(TEXT_MUTED),
                     );
+                    if let Some(path) = &self.current_project_path
+                        && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    {
+                        ui.separator();
+                        ui.label(egui::RichText::new(name).size(11.0).color(TEXT_PRIMARY));
+                    }
+                    if let Some((msg, is_err)) = self.status_notice.clone() {
+                        ui.separator();
+                        let col = if is_err {
+                            Color32::from_rgb(235, 110, 110)
+                        } else {
+                            ACCENT_BLUE
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(msg).size(11.0).color(col))
+                                    .frame(false),
+                            )
+                            .clicked()
+                        {
+                            self.status_notice = None;
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button(self.t(TextKey::ResetView)).clicked() {
                             self.zoom = 1.0;
@@ -2406,6 +2500,8 @@ impl eframe::App for LelesketchApp {
         self.render_right_dock(ui);
         self.render_canvas_viewport(ui);
         self.render_settings_window(&ctx);
+        self.render_new_project_modal(&ctx);
+        self.render_export_modal(&ctx);
 
         if self.pending_dirty.is_some() || self.xform_dirty {
             self.sync_texture(&ctx);

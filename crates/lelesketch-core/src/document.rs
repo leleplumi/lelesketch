@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
+use crate::audio::AudioTrack;
 use crate::canvas::{BlendMode, BrushSettings, CanvasBuffer, DirtyRect, Rgba, SymmetrySettings};
 use crate::history::PixelDelta;
 use crate::selection::SelectionMask;
 use crate::text::{TextStamp, rasterize_text};
 
 /// Onion-skinning configuration for previewing adjacent frames.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct OnionSkinSettings {
     pub enabled: bool,
     pub prev_opacity: f32,
@@ -117,15 +120,17 @@ pub struct Project {
     pub width: u32,
     pub height: u32,
     pub fps: f32,
+    pub loop_enabled: bool,
     pub background: Rgba,
     pub onion_skin: OnionSkinSettings,
     pub symmetry: SymmetrySettings,
     pub frame_holds: Vec<u32>,
     pub layers: Vec<LayerTrack>,
+    pub audio: Option<AudioTrack>,
     pub active_frame: usize,
     pub active_layer: usize,
-    next_layer_id: u64,
-    next_layer_number: u64,
+    pub(crate) next_layer_id: u64,
+    pub(crate) next_layer_number: u64,
 }
 
 impl Project {
@@ -136,16 +141,37 @@ impl Project {
             width,
             height,
             fps: 12.0,
+            loop_enabled: true,
             background: Rgba::WHITE,
             onion_skin: OnionSkinSettings::default(),
             symmetry: SymmetrySettings::default(),
             frame_holds: vec![1],
             layers: vec![LayerTrack::new(1, "Layer 1", width, height)],
+            audio: None,
             active_frame: 0,
             active_layer: 0,
             next_layer_id: 2,
             next_layer_number: 2,
         }
+    }
+
+    #[must_use]
+    pub fn total_exposure_frames(&self) -> u32 {
+        self.frame_holds.iter().map(|&h| h.max(1)).sum()
+    }
+
+    #[must_use]
+    pub fn total_duration_secs(&self) -> f64 {
+        f64::from(self.total_exposure_frames()) / f64::from(self.fps.max(1.0))
+    }
+
+    #[must_use]
+    pub fn frame_start_exposure(&self, frame_idx: usize) -> u32 {
+        self.frame_holds
+            .iter()
+            .take(frame_idx)
+            .map(|&h| h.max(1))
+            .sum()
     }
 
     #[must_use]
@@ -775,6 +801,75 @@ impl Project {
             }
         }
         out
+    }
+
+    /// Renders a clean flattened frame (no onion skin) suitable for PNG/GIF/MP4 export.
+    #[must_use]
+    pub fn render_frame_flat(&self, frame_idx: usize, transparent_bg: bool) -> CanvasBuffer {
+        let bg = if transparent_bg {
+            Rgba::TRANSPARENT
+        } else {
+            self.background
+        };
+        let mut out = CanvasBuffer::filled(self.width, self.height, bg);
+        for layer in &self.layers {
+            if layer.visible
+                && let Some((_, cel)) = layer.resolved_cel(frame_idx)
+            {
+                out.composite_over_with_mode(cel, layer.opacity, None, layer.blend_mode);
+            }
+        }
+        out
+    }
+
+    /// Adds a new layer above `active_layer` initialized with `image` at `active_frame` (centered).
+    pub fn add_image_layer(&mut self, base_name: &str, image: &CanvasBuffer) {
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let mut final_name = base_name.to_owned();
+        if self.layer_name_exists(&final_name) {
+            let mut suffix = 2u32;
+            loop {
+                let candidate = format!("{base_name} {suffix}");
+                if !self.layer_name_exists(&candidate) {
+                    final_name = candidate;
+                    break;
+                }
+                suffix += 1;
+            }
+        }
+
+        let mut layer = LayerTrack {
+            id,
+            name: final_name,
+            visible: true,
+            locked: false,
+            alpha_lock: false,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            cels: BTreeMap::new(),
+        };
+
+        let mut cel = CanvasBuffer::new(self.width, self.height);
+        let dst_ox = ((self.width as i32 - image.width() as i32) / 2).max(0) as u32;
+        let dst_oy = ((self.height as i32 - image.height() as i32) / 2).max(0) as u32;
+        let src_ox = ((image.width() as i32 - self.width as i32) / 2).max(0) as u32;
+        let src_oy = ((image.height() as i32 - self.height as i32) / 2).max(0) as u32;
+        let copy_w = image.width().min(self.width);
+        let copy_h = image.height().min(self.height);
+
+        for y in 0..copy_h {
+            for x in 0..copy_w {
+                if let Some(px) = image.pixel(src_ox + x, src_oy + y) {
+                    cel.set_pixel_unchecked(dst_ox + x, dst_oy + y, px);
+                }
+            }
+        }
+
+        layer.cels.insert(self.active_frame, cel);
+        let insert_idx = (self.active_layer + 1).min(self.layers.len());
+        self.layers.insert(insert_idx, layer);
+        self.active_layer = insert_idx;
     }
 }
 

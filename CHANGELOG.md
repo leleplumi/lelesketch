@@ -28,6 +28,10 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - Customizable color palette synced between Color Selector and right-click Quick Pop-Up Palette (add, replace, remove, persist in `config.json`).
 - `Ctrl + Click` (and `Alt + Click`) instant Color Picker on canvas plus a Settings window (`Shortcuts` tab with live key rebinding, conflict resolution, search filter, and JSON persistence; `General` tab for language and palette reset).
 - Pixelated brush toggle (`Pixelated (No AA)` / `Pixelado (Sem Meio-tom)`) in Brush Presets, Top Bar, and Quick Pop-Up Palette for crisp grid-aligned hard-edge pixel strokes without smooth halftone edge transitions.
+- Phase 3 File Menu & Media Pipeline (`file_ui.rs`, `io.rs`, `audio.rs`, `audio_player.rs`):
+  - **File Menu (`Arquivo` / `File`)**: New Project dialog (resolution presets, custom size, FPS, white/transparent background), native `.lele` Save/Save As/Open (`Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+O`), Image Layer Import (`PNG`, `JPG`, `GIF`, `WebP`), Audio Track Import (`WAV`, `MP3`, `OGG`, `FLAC`), and Export dialog (`Ctrl+Shift+E`).
+  - **Exporters**: Single PNG, numbered PNG Sequence (with optional Hold expansion & integer nearest/triangle scaling), Animated GIF (`GifEncoder` honoring FPS/holds/loop), timeline-synced 16-bit PCM WAV export, and MP4 Video export with optional synced audio muxing via FFmpeg.
+  - **Bottom Sound Panel (`Painel de Som`)**: Collapsible audio track & waveform visualizer aligned to Timeline exposure columns, drag-to-offset sync (`offset_frames`), Mute, Volume scrub (`0%..150%`), Timeline `Loop` toggle, and live `rodio` playback synchronized to `Space` play/pause and frame scrubbing.
 
 ### Fixed
 - Sequential unique layer naming across deletions, manual renames, and duplicates (no longer reuses `layers.len() + 1` or creates duplicate names like two `Camada 2` layers), plus localized initial layer name at startup.

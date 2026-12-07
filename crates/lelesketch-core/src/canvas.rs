@@ -2,10 +2,12 @@
 
 use std::collections::VecDeque;
 
+use serde::{Deserialize, Serialize};
+
 use crate::selection::SelectionMask;
 
 /// Straight-alpha RGBA8 color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rgba {
     pub r: u8,
     pub g: u8,
@@ -34,7 +36,7 @@ impl Rgba {
 }
 
 /// Layer compositing blend modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BlendMode {
     #[default]
     Normal,
@@ -187,7 +189,7 @@ impl PressureMode {
 }
 
 /// Live canvas mirror/symmetry axes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SymmetrySettings {
     pub mirror_x: bool,
     pub mirror_y: bool,
@@ -273,6 +275,22 @@ impl CanvasBuffer {
         let mut buf = Self::new(width, height);
         buf.fill(color);
         buf
+    }
+
+    /// Wraps an existing tightly packed RGBA8 byte vector into a [`CanvasBuffer`].
+    #[must_use]
+    pub fn from_rgba_vec(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        if pixels.len() != expected {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            pixels,
+        })
     }
 
     #[must_use]
