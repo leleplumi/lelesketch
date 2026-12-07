@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/lelesketch-core",
+    "crates/lelesketch-app",
+]
+default-members = ["crates/lelesketch-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["leleplumi"]
