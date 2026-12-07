@@ -18,14 +18,19 @@
   - `crates/lelesketch-core` — Headless domain logic: project/document model, frames, layers, raster pixel buffers, brush stamping, undo/redo deltas, and `en` / `pt-BR` i18n strings.
   - `crates/lelesketch-app` (binary `lelesketch`) — `eframe` + `wgpu` desktop shell, canvas viewport, timeline, toolbar, and language switcher.
 - **Core Capabilities (Roadmap):**
-  - Smooth freehand raster brush & eraser with size, opacity, hardness, and stylus/pressure support
-  - Layers per frame (visibility, opacity, ordering)
-  - Frame-by-frame timeline (add, duplicate, delete, reorder, hold frames)
+  - Low-latency freehand raster brush & eraser with size, opacity, hardness, smoothing, and stylus/pen pressure support
+  - Basic drawing tools: paint bucket (flood fill), HSV color wheel, and ruler/line guides
+  - Layers per frame (visibility, opacity, blend/ordering)
+  - Image & audio import (reference images, layer import, and timeline audio sync)
+  - Frame-by-frame timeline (add, duplicate, delete, reorder, adjustable FPS, and per-frame hold/exposure duration)
   - Onion skinning (tinted previous/next frame overlays)
-  - Memory-conscious undo/redo history (dirty-region / tile diffs)
-  - Playback preview with adjustable FPS & loop toggle
+  - Memory-conscious undo/redo history (dirty-region / sparse tile diffs, inspired by `storytold/photocraft`)
+  - Playback preview with adjustable FPS, frame timing, & loop toggle
   - Runtime i18n (`en` / `pt-BR`)
-  - Project save/load + export (PNG sequence, animated GIF, MP4/WebM)
+  - Project save/load + export/rendering (MP4, WAV, animated GIF, and PNG image sequence)
+- **Design & Engineering Inspirations:**
+  - [`storytold/photocraft`](https://github.com/storytold/photocraft) — Pure-Rust core + `egui`/`wgpu` shell, sparse tile buffers, dirty-region texture updates, and command-based undo/actions.
+  - [`kde/krita`](https://github.com/kde/krita) — Animation timeline exposures/spacing, onion skinning, brush feel, color wheel, rulers/assistants, and stylus pressure workflows.
 
 ## 3. Repository & Documentation Workflow
 

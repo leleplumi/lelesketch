@@ -1,6 +1,6 @@
 //! Animation document, frame, layer, and onion-skin compositing model.
 
-use crate::canvas::{BrushSettings, CanvasBuffer, Rgba};
+use crate::canvas::{BrushSettings, CanvasBuffer, DirtyRect, Rgba};
 
 /// Onion-skinning configuration for previewing adjacent frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +46,8 @@ impl Layer {
 /// A single animation frame composed of one or more raster layers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    /// How many timeline ticks (1 = normal 1/FPS) this frame is held.
+    pub duration_frames: u32,
     pub layers: Vec<Layer>,
 }
 
@@ -53,6 +55,7 @@ impl Frame {
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
         Self {
+            duration_frames: 1,
             layers: vec![Layer::new("Layer 1", width, height)],
         }
     }
@@ -132,7 +135,7 @@ impl Project {
         }
     }
 
-    /// Paints a stroke segment onto the active layer of the active frame.
+    /// Paints a stroke segment onto the active layer of the active frame and returns the modified region.
     pub fn draw_stroke_segment(
         &mut self,
         x0: f32,
@@ -140,10 +143,10 @@ impl Project {
         x1: f32,
         y1: f32,
         brush: &BrushSettings,
-    ) {
-        if let Some(layer) = self.active_layer_mut() {
-            layer.buffer.draw_stroke_segment(x0, y0, x1, y1, brush);
-        }
+    ) -> Option<DirtyRect> {
+        self.active_layer_mut()?
+            .buffer
+            .draw_stroke_segment(x0, y0, x1, y1, brush)
     }
 
     /// Advances `active_frame` by one step, wrapping around at the end.
@@ -153,9 +156,11 @@ impl Project {
         }
     }
 
-    /// Renders the active frame (plus onion skin overlays when not playing) into a display buffer.
+    /// Renders background + onion skin overlays + layers below the active layer.
+    ///
+    /// Caching this buffer allows live brush strokes to recomposite only their [`DirtyRect`].
     #[must_use]
-    pub fn render_composite(&self, include_onion_skin: bool) -> CanvasBuffer {
+    pub fn render_underlay(&self, include_onion_skin: bool) -> CanvasBuffer {
         let mut out = CanvasBuffer::filled(self.width, self.height, self.background);
 
         if include_onion_skin && self.onion_skin.enabled {
@@ -175,7 +180,51 @@ impl Project {
             }
         }
 
-        self.frames[self.active_frame].composite_into(&mut out, 1.0, None);
+        for layer in self.frames[self.active_frame]
+            .layers
+            .iter()
+            .take(self.active_layer)
+        {
+            if layer.visible {
+                out.composite_over(&layer.buffer, 1.0, None);
+            }
+        }
+
+        out
+    }
+
+    /// Recomposites `rect` using a precomputed `underlay` plus the active and upper layers.
+    pub fn recomposite_region(
+        &self,
+        underlay: &CanvasBuffer,
+        target: &mut CanvasBuffer,
+        rect: DirtyRect,
+    ) {
+        target.copy_region_from(underlay, rect);
+        for layer in self.frames[self.active_frame]
+            .layers
+            .iter()
+            .skip(self.active_layer)
+        {
+            if layer.visible {
+                target.composite_region_over(&layer.buffer, rect, 1.0, None);
+            }
+        }
+    }
+
+    /// Renders the complete composited frame into a new display buffer.
+    #[must_use]
+    pub fn render_composite(&self, include_onion_skin: bool) -> CanvasBuffer {
+        let mut out = self.render_underlay(include_onion_skin);
+        for layer in self.frames[self.active_frame]
+            .layers
+            .iter()
+            .skip(self.active_layer)
+        {
+            if layer.visible {
+                out.composite_over(&layer.buffer, 1.0, None);
+            }
+        }
         out
     }
 

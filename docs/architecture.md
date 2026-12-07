@@ -1,6 +1,6 @@
 # Architecture Overview
 
-`lelesketch` is structured as a Rust Cargo workspace that keeps domain logic strictly separate from the desktop UI and GPU rendering layer.
+`lelesketch` is structured as a Rust Cargo workspace that keeps domain logic strictly separate from the desktop UI and GPU rendering layer, taking architectural inspiration from [`storytold/photocraft`](https://github.com/storytold/photocraft) and [`kde/krita`](https://github.com/kde/krita).
 
 ## Workspace Crates
 
@@ -14,22 +14,23 @@ crates/
 
 Responsible for all pure-Rust, UI-independent state and operations:
 
-- **Document & Timeline:** Canvas dimensions, FPS, frame list, active frame index, and onion skin configuration.
-- **Raster Frame & Layers:** RGBA pixel buffers (`CanvasBuffer`) with alpha compositing (`alpha_over`), brush dab stamping, and line-segment stroke interpolation.
+- **Document & Timeline:** Canvas dimensions, FPS, per-frame duration/hold counts, frame list, active frame/layer indices, and onion-skin configuration.
+- **Raster Frame & Layers:** RGBA8 pixel buffers (`CanvasBuffer`) with alpha compositing (`alpha_over`), region-scoped compositing (`composite_region_into`), brush dab stamping returning `DirtyRect`, and interpolated stroke segments.
 - **i18n (`i18n.rs`):** Typed translation keys (`TextKey`) with built-in `Language::En` and `Language::PtBr` catalogs for runtime switching without restarting.
 
 ### `lelesketch-app` (`lelesketch`)
 
-Responsible for presentation, user input, and GPU texture upload:
+Responsible for presentation, low-latency pointer/stylus input, and GPU texture uploads:
 
 - Hosts the `eframe::App` loop backed by `wgpu`.
-- Composites the active frame (plus optional onion-skin overlays) into an RGBA texture uploaded to `egui`/`wgpu`.
-- Maps pointer drags on the canvas viewport to canvas pixel coordinates and drives `lelesketch-core` brush strokes.
+- Maintains a cached background + onion-skin + inactive-layer buffer so live strokes only recomposite their `DirtyRect` and upload subregions via `TextureHandle::set_partial`.
+- Drains sub-frame `Event::PointerMoved` samples on primary press for smooth, low-latency strokes and renders a live brush-size cursor ring.
 - Renders the top bar (play/pause, FPS, onion skin, language switcher `EN` / `PT-BR`), tool controls, and bottom frame timeline.
 
-## Next Architectural Milestones
+## Planned Core Systems
 
-1. **Dirty-Region / Tile Undo History:** Record bounding-box pixel diffs per stroke so undo/redo stays lightweight on larger canvases.
-2. **Multi-Layer Per-Frame Support in UI:** Layer stack panel with visibility, opacity, and blend controls.
-3. **Project Persistence (`.lele`):** Compressed archive or binary format documented via an ADR.
-4. **Stylus / Tablet Pressure:** Native pressure curve integration alongside mouse velocity fallback.
+1. **Layers & Blending:** Multi-layer stack per frame with visibility, opacity, blend modes, and image layer import.
+2. **Drawing Tools:** Flood-fill paint bucket, HSV color wheel, ruler/line guide, and stylus pressure curves.
+3. **Timeline & Audio Sync:** Per-frame hold/exposure timing and imported audio waveform scrubbing.
+4. **Dirty-Region / Sparse Tile Undo History:** Compact undo/redo deltas (inspired by PhotoCraft's sparse tiles).
+5. **Export Pipeline:** PNG sequence, animated GIF, WAV audio mix, and MP4 video rendering.

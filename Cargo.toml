@@ -11,3 +11,12 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 authors = ["leleplumi"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package.lelesketch-core]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 3
