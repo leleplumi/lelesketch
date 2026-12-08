@@ -208,14 +208,14 @@ impl LelesketchApp {
                             if ui.button(self.t(TextKey::FlipHorizontal)).clicked()
                                 && let Some(delta) = self.project.flip_active_cel(true)
                             {
-                                self.history.push(delta);
+                                self.push_history(delta);
                                 self.invalidate_full_canvas();
                                 close_requested = true;
                             }
                             if ui.button(self.t(TextKey::FlipVertical)).clicked()
                                 && let Some(delta) = self.project.flip_active_cel(false)
                             {
-                                self.history.push(delta);
+                                self.push_history(delta);
                                 self.invalidate_full_canvas();
                                 close_requested = true;
                             }
@@ -339,7 +339,7 @@ impl LelesketchApp {
                 .stamp_text_active_cel(&stamp, self.selection.as_ref())
             {
                 self.record_dirty(Some(delta.rect));
-                self.history.push(delta);
+                self.push_history(delta);
             }
             self.text_anchor = None;
             self.text_draft.clear();

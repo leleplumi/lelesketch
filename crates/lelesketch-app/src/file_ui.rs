@@ -10,9 +10,9 @@ use lelesketch_core::{
     export_png_sequence, export_png_to_file, load_project_from_file, save_project_to_file,
 };
 
-use crate::LelesketchApp;
 use crate::audio_player::decode_audio_file;
 use crate::theme::{ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
+use crate::{LelesketchApp, PendingDiscardAction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ExportFormat {
@@ -162,14 +162,15 @@ pub(crate) fn is_ffmpeg_available() -> bool {
 
 impl LelesketchApp {
     pub(crate) fn render_file_menu(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         ui.menu_button(self.t(TextKey::FileMenu), |ui| {
             if ui.button(self.t(TextKey::NewProject)).clicked() {
-                self.new_project_open = true;
                 ui.close();
+                self.run_or_confirm_discard(&ctx, PendingDiscardAction::NewProject);
             }
             if ui.button(self.t(TextKey::OpenProject)).clicked() {
                 ui.close();
-                self.open_project_dialog();
+                self.run_or_confirm_discard(&ctx, PendingDiscardAction::OpenProjectDialog);
             }
             if ui.button(self.t(TextKey::SaveProject)).clicked() {
                 ui.close();
@@ -220,6 +221,7 @@ impl LelesketchApp {
                 }
                 self.project = loaded;
                 self.current_project_path = Some(path.to_path_buf());
+                self.has_unsaved_changes = false;
                 self.invalidate_full_canvas();
                 self.status_notice = None;
             }
@@ -229,7 +231,7 @@ impl LelesketchApp {
         }
     }
 
-    pub(crate) fn save_project_dialog(&mut self, force_save_as: bool) {
+    pub(crate) fn save_project_dialog(&mut self, force_save_as: bool) -> bool {
         self.commit_floating_transform();
         let target_path = if !force_save_as && self.current_project_path.is_some() {
             self.current_project_path.clone()
@@ -240,15 +242,18 @@ impl LelesketchApp {
                 .save_file()
         };
         let Some(path) = target_path else {
-            return;
+            return false;
         };
         match save_project_to_file(&self.project, &path) {
             Ok(()) => {
                 self.current_project_path = Some(path);
+                self.has_unsaved_changes = false;
                 self.status_notice = None;
+                true
             }
             Err(err) => {
                 self.status_notice = Some((err, true));
+                false
             }
         }
     }
@@ -273,6 +278,7 @@ impl LelesketchApp {
                 self.commit_floating_transform();
                 let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Image");
                 self.project.add_image_layer(name, &buf);
+                self.mark_unsaved();
                 self.invalidate_full_canvas();
                 self.status_notice = None;
             }
@@ -298,6 +304,7 @@ impl LelesketchApp {
                 self.stop_audio_playback();
                 self.project.audio = Some(track);
                 self.sound_panel_open = true;
+                self.mark_unsaved();
                 self.status_notice = None;
             }
             Err(err) => {
@@ -544,10 +551,88 @@ impl LelesketchApp {
         }
         self.project = project;
         self.current_project_path = None;
+        self.has_unsaved_changes = false;
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.last_tex_nearest = false;
         self.invalidate_full_canvas();
+    }
+
+    pub(crate) fn render_unsaved_changes_modal(&mut self, ctx: &egui::Context) {
+        if self.pending_discard_action.is_none() {
+            return;
+        }
+        let title = self.t(TextKey::UnsavedChangesTitle).to_owned();
+        let body = self.t(TextKey::UnsavedChangesBody).to_owned();
+        let lbl_save = self.t(TextKey::SaveAndContinue).to_owned();
+        let lbl_discard = self.t(TextKey::DiscardChanges).to_owned();
+        let lbl_cancel = self.t(TextKey::Cancel).to_owned();
+
+        let mut open = true;
+        let mut choice: Option<u8> = None;
+
+        egui::Window::new(title)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .default_size(Vec2::new(360.0, 120.0))
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(14)),
+            )
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(body).size(12.5).color(TEXT_PRIMARY));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(lbl_save)
+                                .fill(ACCENT_BLUE)
+                                .min_size(Vec2::new(0.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        choice = Some(1);
+                    }
+                    if ui
+                        .add(egui::Button::new(lbl_discard).min_size(Vec2::new(0.0, 26.0)))
+                        .clicked()
+                    {
+                        choice = Some(2);
+                    }
+                    if ui
+                        .add(egui::Button::new(lbl_cancel).min_size(Vec2::new(0.0, 26.0)))
+                        .clicked()
+                    {
+                        choice = Some(0);
+                    }
+                });
+            });
+
+        if !open || choice == Some(0) {
+            self.pending_discard_action = None;
+            return;
+        }
+
+        match choice {
+            Some(1) => {
+                if self.save_project_dialog(false)
+                    && let Some(action) = self.pending_discard_action.take()
+                {
+                    self.execute_discard_action(ctx, action);
+                }
+            }
+            Some(2) => {
+                if let Some(action) = self.pending_discard_action.take() {
+                    self.execute_discard_action(ctx, action);
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn render_export_modal(&mut self, ctx: &egui::Context) {

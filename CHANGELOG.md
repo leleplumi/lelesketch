@@ -34,6 +34,11 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
   - **Bottom Sound Panel (`Painel de Som`)**: Collapsible audio track & waveform visualizer aligned to Timeline exposure columns, drag-to-offset sync (`offset_frames`), Mute, Volume scrub (`0%..150%`), Timeline `Loop` toggle, and live `rodio` playback synchronized to `Space` play/pause and frame scrubbing.
   - **Sound Panel & Audio UX Overhaul**: Non-destructive audio In/Out trimming (`trim_start_secs`, `trim_end_secs`) with draggable waveform edge handles, standalone **Listen** audio preview, real-time ~90ms **Audio Scrubbing** when stepping or dragging frames, 1-click **Align to Frame**, and drag-and-drop import for audio/images/`.lele` files.
   - **Discord Rich Presence & GitHub Auto-Updater (`presence.rs`, `updater.rs`)**: Clickable GitHub repository links + version tooltip (`v0.1.0`) in both Discord Rich Presence (`details_url`, `state_url`, `large_text`, `GitHub` button) and the `lelesketch` header badge, plus background GitHub Releases auto-update check, download, Windows self-replace, and restart in Settings (`General` tab).
+- Pre-release Windows packaging & UX polish:
+  - Release builds on Windows use `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` so `lelesketch.exe` launches without a console window.
+  - Application window icon and embedded Windows executable `.ico` resource generated from `llsketch.png` via `build.rs` (`winresource`).
+  - Dirty-state tracking (`*` indicator in window title & status bar) and an **Unsaved Changes** confirmation dialog (`Save & Continue` / `Discard Changes` / `Cancel`) guarding window close (`X`), **New Project**, and **Open Project** (`File` menu, `Ctrl+O`, or `.lele` drag-and-drop).
+  - Added root MIT `LICENSE` and updated `README.md` with full v0.1.0 features, build commands, and shortcut reference.
 
 ### Fixed
 - Sequential unique layer naming across deletions, manual renames, and duplicates (no longer reuses `layers.len() + 1` or creates duplicate names like two `Camada 2` layers), plus localized initial layer name at startup.

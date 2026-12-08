@@ -159,6 +159,7 @@ impl LelesketchApp {
                                 {
                                     layer.blend_mode = cur_blend;
                                     self.invalidate_full_canvas();
+                                    self.mark_unsaved();
                                 }
                             }
                         });
@@ -177,6 +178,7 @@ impl LelesketchApp {
                         if let Some(layer) = self.project.active_layer_mut() {
                             layer.alpha_lock = cur_alpha_lock;
                         }
+                        self.mark_unsaved();
                     }
 
                     if icon_button(
@@ -193,6 +195,7 @@ impl LelesketchApp {
                         if let Some(layer) = self.project.active_layer_mut() {
                             layer.locked = cur_locked;
                         }
+                        self.mark_unsaved();
                     }
                 });
 
@@ -210,6 +213,7 @@ impl LelesketchApp {
                 {
                     layer.opacity = (cur_op_pct / 100.0).clamp(0.0, 1.0);
                     self.invalidate_full_canvas();
+                    self.mark_unsaved();
                 }
 
                 ui.add_space(5.0);
@@ -407,18 +411,20 @@ impl LelesketchApp {
                                             1 => start_rename = Some(idx),
                                             2 => {
                                                 self.project.duplicate_active_layer();
+                                                self.mark_unsaved();
                                                 toggled_vis = true;
                                             }
                                             3 => {
                                                 if self.project.merge_active_layer_down() {
                                                     self.history.clear();
+                                                    self.mark_unsaved();
                                                     toggled_vis = true;
                                                 }
                                             }
                                             4 => {
                                                 if let Some(delta) = self.project.clear_active_cel()
                                                 {
-                                                    self.history.push(delta);
+                                                    self.push_history(delta);
                                                     toggled_vis = true;
                                                 }
                                             }
@@ -426,12 +432,13 @@ impl LelesketchApp {
                                                 if let Some(delta) =
                                                     self.project.flip_active_cel(true)
                                                 {
-                                                    self.history.push(delta);
+                                                    self.push_history(delta);
                                                     toggled_vis = true;
                                                 }
                                             }
                                             6 => {
                                                 self.project.delete_active_layer();
+                                                self.mark_unsaved();
                                                 toggled_vis = true;
                                             }
                                             7 => self.copy_active_layer(),
@@ -449,6 +456,7 @@ impl LelesketchApp {
                         && let Some(layer) = self.project.layers.get_mut(idx)
                     {
                         layer.name = trimmed.to_owned();
+                        self.mark_unsaved();
                     }
                 }
                 if let Some(idx) = start_rename
@@ -463,6 +471,7 @@ impl LelesketchApp {
                     self.project.active_layer = idx;
                     self.invalidate_full_canvas();
                 } else if toggled_vis {
+                    self.mark_unsaved();
                     self.invalidate_full_canvas();
                 }
 
@@ -481,6 +490,7 @@ impl LelesketchApp {
                     {
                         self.commit_floating_transform();
                         self.project.add_layer(layer_prefix);
+                        self.mark_unsaved();
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -495,6 +505,7 @@ impl LelesketchApp {
                     {
                         self.commit_floating_transform();
                         self.project.duplicate_active_layer();
+                        self.mark_unsaved();
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -510,6 +521,7 @@ impl LelesketchApp {
                         self.commit_floating_transform();
                         if self.project.merge_active_layer_down() {
                             self.history.clear();
+                            self.mark_unsaved();
                             self.invalidate_full_canvas();
                         }
                     }
@@ -524,6 +536,7 @@ impl LelesketchApp {
                     .clicked()
                         && self.project.move_active_layer_up()
                     {
+                        self.mark_unsaved();
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -537,6 +550,7 @@ impl LelesketchApp {
                     .clicked()
                         && self.project.move_active_layer_down()
                     {
+                        self.mark_unsaved();
                         self.invalidate_full_canvas();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -552,6 +566,7 @@ impl LelesketchApp {
                         {
                             self.commit_floating_transform();
                             self.project.delete_active_layer();
+                            self.mark_unsaved();
                             self.invalidate_full_canvas();
                         }
                     });
@@ -684,20 +699,23 @@ impl LelesketchApp {
 
                             ui.separator();
                             let fps_txt = format!("{:.0}", self.project.fps);
-                            scrub_bar(
+                            if scrub_bar(
                                 ui,
                                 Vec2::new(88.0, 22.0),
                                 self.t(TextKey::Fps),
                                 &fps_txt,
                                 &mut self.project.fps,
                                 1.0..=60.0,
-                            );
+                            ) {
+                                self.mark_unsaved();
+                            }
 
                             let hold_label = self.t(TextKey::Hold);
                             let active_frame = self.project.active_frame;
+                            let mut hold_changed = false;
                             if let Some(hold) = self.project.frame_holds.get_mut(active_frame) {
                                 let hold_txt = format!("{hold}x");
-                                int_scrub_bar(
+                                hold_changed = int_scrub_bar(
                                     ui,
                                     Vec2::new(92.0, 22.0),
                                     hold_label,
@@ -705,6 +723,9 @@ impl LelesketchApp {
                                     hold,
                                     1..=24,
                                 );
+                            }
+                            if hold_changed {
+                                self.mark_unsaved();
                             }
 
                             ui.separator();
@@ -718,6 +739,7 @@ impl LelesketchApp {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
                                 self.project.add_frame_after_active();
+                                self.mark_unsaved();
                                 self.invalidate_full_canvas();
                             }
                             if ui
@@ -730,6 +752,7 @@ impl LelesketchApp {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
                                 self.project.insert_blank_keyframe();
+                                self.mark_unsaved();
                                 self.invalidate_full_canvas();
                             }
                             if ui
@@ -742,6 +765,7 @@ impl LelesketchApp {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
                                 self.project.duplicate_active_frame();
+                                self.mark_unsaved();
                                 self.invalidate_full_canvas();
                             }
                             let can_delete = self.project.frame_count() > 1;
@@ -757,12 +781,18 @@ impl LelesketchApp {
                                 self.is_playing = false;
                                 self.audio_player.stop();
                                 self.project.delete_active_frame();
+                                self.mark_unsaved();
                                 self.invalidate_full_canvas();
                             }
 
                             ui.separator();
                             let loop_lbl = self.t(TextKey::LoopLabel);
-                            ui.toggle_value(&mut self.project.loop_enabled, loop_lbl);
+                            if ui
+                                .toggle_value(&mut self.project.loop_enabled, loop_lbl)
+                                .changed()
+                            {
+                                self.mark_unsaved();
+                            }
                             let sound_lbl = self.t(TextKey::SoundPanel);
                             ui.toggle_value(&mut self.sound_panel_open, sound_lbl);
 
@@ -911,14 +941,19 @@ impl LelesketchApp {
                                     && let Some(pos) = pointer_pos
                                 {
                                     let dx = pos.x - start_x;
+                                    let mut audio_dirty = false;
                                     if let Some(audio) = &mut self.project.audio {
                                         let raw_dur = audio.duration_secs();
                                         match mode {
                                             AudioClipDrag::MoveOffset(orig_offset) => {
                                                 let delta_frames =
                                                     (dx / cell_unit_w).round() as i32;
-                                                audio.offset_frames =
+                                                let next_offset =
                                                     (orig_offset + delta_frames).clamp(-600, 600);
+                                                if next_offset != audio.offset_frames {
+                                                    audio.offset_frames = next_offset;
+                                                    audio_dirty = true;
+                                                }
                                                 ui.ctx()
                                                     .set_cursor_icon(egui::CursorIcon::Grabbing);
                                             }
@@ -926,8 +961,12 @@ impl LelesketchApp {
                                                 let max_in =
                                                     (audio.effective_end_secs() - 0.05).max(0.0);
                                                 let delta_s = f64::from(dx) / f64::from(px_per_sec);
-                                                audio.trim_start_secs =
+                                                let next_in =
                                                     (orig_val + delta_s).clamp(0.0, max_in);
+                                                if (next_in - audio.trim_start_secs).abs() > 1e-4 {
+                                                    audio.trim_start_secs = next_in;
+                                                    audio_dirty = true;
+                                                }
                                                 ui.ctx().set_cursor_icon(
                                                     egui::CursorIcon::ResizeHorizontal,
                                                 );
@@ -938,17 +977,24 @@ impl LelesketchApp {
                                                 let delta_s = f64::from(dx) / f64::from(px_per_sec);
                                                 let next_out =
                                                     (orig_val + delta_s).clamp(min_out, raw_dur);
-                                                audio.trim_end_secs =
-                                                    if (next_out - raw_dur).abs() < 0.01 {
-                                                        None
-                                                    } else {
-                                                        Some(next_out)
-                                                    };
+                                                let next_end = if (next_out - raw_dur).abs() < 0.01
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(next_out)
+                                                };
+                                                if next_end != audio.trim_end_secs {
+                                                    audio.trim_end_secs = next_end;
+                                                    audio_dirty = true;
+                                                }
                                                 ui.ctx().set_cursor_icon(
                                                     egui::CursorIcon::ResizeHorizontal,
                                                 );
                                             }
                                         }
+                                    }
+                                    if audio_dirty {
+                                        self.mark_unsaved();
                                     }
                                 }
 
@@ -978,8 +1024,15 @@ impl LelesketchApp {
                                         ((pos.x - start_x) / cell_unit_w).round() as i32;
                                     let new_hold =
                                         (orig_hold as i32 + delta_ticks).clamp(1, 24) as u32;
-                                    if let Some(slot) = self.project.frame_holds.get_mut(f_idx) {
+                                    let mut hold_changed = false;
+                                    if let Some(slot) = self.project.frame_holds.get_mut(f_idx)
+                                        && *slot != new_hold
+                                    {
                                         *slot = new_hold;
+                                        hold_changed = true;
+                                    }
+                                    if hold_changed {
+                                        self.mark_unsaved();
                                     }
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                                 }
@@ -1001,6 +1054,7 @@ impl LelesketchApp {
                                         {
                                             self.commit_floating_transform();
                                             self.project.move_frame(from_idx, to_idx);
+                                            self.mark_unsaved();
                                             self.invalidate_full_canvas();
                                         }
                                         self.timeline_reorder_drag = None;
@@ -1356,6 +1410,7 @@ impl LelesketchApp {
                                     self.stop_audio_playback();
                                     self.project.active_frame = self.project.frame_count() - 1;
                                     self.project.add_frame_after_active();
+                                    self.mark_unsaved();
                                     self.invalidate_full_canvas();
                                 } else if let Some(f_idx) = clicked_ruler_frame {
                                     self.commit_floating_transform();
@@ -1394,22 +1449,25 @@ impl LelesketchApp {
                                     ui.separator();
                                     if ui.button(self.t(TextKey::NewKeyframe)).clicked() {
                                         self.project.insert_blank_keyframe();
+                                        self.mark_unsaved();
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
                                     if ui.button(self.t(TextKey::AddFrame)).clicked() {
                                         self.project.add_frame_after_active();
+                                        self.mark_unsaved();
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
                                     if ui.button(self.t(TextKey::DuplicateFrame)).clicked() {
                                         self.project.duplicate_active_frame();
+                                        self.mark_unsaved();
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
                                     if ui.button(self.t(TextKey::ClearLayer)).clicked() {
                                         if let Some(delta) = self.project.clear_active_cel() {
-                                            self.history.push(delta);
+                                            self.push_history(delta);
                                             self.invalidate_full_canvas();
                                         }
                                         ui.close();
@@ -1418,6 +1476,7 @@ impl LelesketchApp {
                                         && ui.button(self.t(TextKey::DeleteFrame)).clicked()
                                     {
                                         self.project.delete_active_frame();
+                                        self.mark_unsaved();
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
@@ -1465,6 +1524,7 @@ impl LelesketchApp {
                     }
 
                     let mut remove_audio = false;
+                    let mut audio_changed = false;
                     let has_audio = self.project.audio.is_some();
                     let active_frame = self.project.active_frame as i32;
                     let fps = self.project.fps.max(1.0);
@@ -1511,9 +1571,12 @@ impl LelesketchApp {
                             .clicked()
                         {
                             audio.offset_frames = active_frame;
+                            audio_changed = true;
                         }
 
-                        ui.toggle_value(&mut audio.muted, mute_lbl);
+                        if ui.toggle_value(&mut audio.muted, mute_lbl).changed() {
+                            audio_changed = true;
+                        }
 
                         let mut vol_pct = audio.volume * 100.0;
                         let vol_txt = format!("{:.0}%", vol_pct);
@@ -1526,14 +1589,20 @@ impl LelesketchApp {
                             0.0..=150.0,
                         ) {
                             audio.volume = (vol_pct / 100.0).clamp(0.0, 1.5);
+                            audio_changed = true;
                         }
 
                         ui.label(egui::RichText::new(offset_lbl).size(11.0).color(TEXT_MUTED));
-                        ui.add(
-                            egui::DragValue::new(&mut audio.offset_frames)
-                                .range(-600..=600)
-                                .suffix("f"),
-                        );
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut audio.offset_frames)
+                                    .range(-600..=600)
+                                    .suffix("f"),
+                            )
+                            .changed()
+                        {
+                            audio_changed = true;
+                        }
                         let offset_s = f64::from(audio.offset_frames) / f64::from(fps);
                         ui.label(
                             egui::RichText::new(format!("({offset_s:+.2}s)"))
@@ -1545,12 +1614,17 @@ impl LelesketchApp {
                         ui.separator();
                         ui.label(egui::RichText::new(in_lbl).size(11.0).color(TEXT_MUTED));
                         let max_in = (audio.effective_end_secs() - 0.05).max(0.0);
-                        ui.add(
-                            egui::DragValue::new(&mut audio.trim_start_secs)
-                                .range(0.0..=max_in)
-                                .speed(0.02)
-                                .suffix("s"),
-                        );
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut audio.trim_start_secs)
+                                    .range(0.0..=max_in)
+                                    .speed(0.02)
+                                    .suffix("s"),
+                            )
+                            .changed()
+                        {
+                            audio_changed = true;
+                        }
 
                         ui.label(egui::RichText::new(out_lbl).size(11.0).color(TEXT_MUTED));
                         let min_out = (audio.effective_start_secs() + 0.05).min(raw_dur);
@@ -1569,6 +1643,7 @@ impl LelesketchApp {
                             } else {
                                 Some(out_val)
                             };
+                            audio_changed = true;
                         }
 
                         if (audio.trim_start_secs > 0.001 || audio.trim_end_secs.is_some())
@@ -1580,6 +1655,7 @@ impl LelesketchApp {
                                 .clicked()
                         {
                             audio.reset_trim();
+                            audio_changed = true;
                         }
 
                         if ui
@@ -1596,6 +1672,10 @@ impl LelesketchApp {
                     if remove_audio {
                         self.stop_audio_playback();
                         self.project.audio = None;
+                        audio_changed = true;
+                    }
+                    if audio_changed {
+                        self.mark_unsaved();
                     }
                 });
             });

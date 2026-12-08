@@ -533,6 +533,22 @@ impl Language {
 
             (Self::En, TextKey::SquareLabel) => "Square",
             (Self::PtBr, TextKey::SquareLabel) => "Quadrado",
+
+            (Self::En, TextKey::UnsavedChangesTitle) => "Unsaved Changes",
+            (Self::PtBr, TextKey::UnsavedChangesTitle) => "Alterações Não Salvas",
+
+            (Self::En, TextKey::UnsavedChangesBody) => {
+                "You have unsaved changes in the current project. Do you want to save before continuing?"
+            }
+            (Self::PtBr, TextKey::UnsavedChangesBody) => {
+                "Você tem alterações não salvas no projeto atual. Deseja salvar antes de continuar?"
+            }
+
+            (Self::En, TextKey::SaveAndContinue) => "Save",
+            (Self::PtBr, TextKey::SaveAndContinue) => "Salvar",
+
+            (Self::En, TextKey::DiscardChanges) => "Discard",
+            (Self::PtBr, TextKey::DiscardChanges) => "Descartar",
         }
     }
 }
@@ -691,6 +707,10 @@ pub enum TextKey {
     LandscapeLabel,
     PortraitLabel,
     SquareLabel,
+    UnsavedChangesTitle,
+    UnsavedChangesBody,
+    SaveAndContinue,
+    DiscardChanges,
 }
 
 #[cfg(test)]
