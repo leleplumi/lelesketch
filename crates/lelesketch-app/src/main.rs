@@ -16,7 +16,7 @@ mod theme;
 mod updater;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use color_wheel::ColorWheelState;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -211,6 +211,9 @@ pub(crate) struct LelesketchApp {
     welcome_gift_seen: bool,
     #[cfg(feature = "gift-edition")]
     gift_modal: gift::GiftModalState,
+    base_usage_secs: u64,
+    session_start: Instant,
+    last_usage_save: Instant,
     pub(crate) has_unsaved_changes: bool,
     pub(crate) pending_discard_action: Option<PendingDiscardAction>,
     pub(crate) allow_close: bool,
@@ -326,6 +329,9 @@ impl LelesketchApp {
             welcome_gift_seen: cfg.welcome_gift_seen,
             #[cfg(feature = "gift-edition")]
             gift_modal: gift::GiftModalState::new(cfg.welcome_gift_seen),
+            base_usage_secs: cfg.total_usage_secs,
+            session_start: Instant::now(),
+            last_usage_save: Instant::now(),
             has_unsaved_changes: false,
             pending_discard_action: None,
             allow_close: false,
@@ -370,6 +376,7 @@ impl LelesketchApp {
                 self.load_project_from_path(&path);
             }
             PendingDiscardAction::CloseWindow => {
+                self.save_config();
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -394,6 +401,15 @@ impl LelesketchApp {
         }
     }
 
+    pub(crate) fn session_elapsed_secs(&self) -> u64 {
+        self.session_start.elapsed().as_secs()
+    }
+
+    pub(crate) fn total_usage_secs(&self) -> u64 {
+        self.base_usage_secs
+            .saturating_add(self.session_elapsed_secs())
+    }
+
     pub(crate) fn save_config(&self) {
         let cfg = UserConfig {
             config_version: 2,
@@ -404,6 +420,7 @@ impl LelesketchApp {
             palette: self.palette.iter().map(|c| [c.r, c.g, c.b, c.a]).collect(),
             shortcuts: self.shortcuts.clone(),
             welcome_gift_seen: self.welcome_gift_seen,
+            total_usage_secs: self.total_usage_secs(),
         };
         cfg.save();
     }
@@ -2744,12 +2761,17 @@ fn paint_marching_ants(
 impl eframe::App for LelesketchApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.has_unsaved_changes
-            && !self.allow_close
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending_discard_action = Some(PendingDiscardAction::CloseWindow);
+        if self.last_usage_save.elapsed() >= Duration::from_secs(30) {
+            self.save_config();
+            self.last_usage_save = Instant::now();
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.has_unsaved_changes && !self.allow_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending_discard_action = Some(PendingDiscardAction::CloseWindow);
+            } else {
+                self.save_config();
+            }
         }
 
         self.handle_dropped_files(&ctx);

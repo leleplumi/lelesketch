@@ -549,6 +549,15 @@ impl Language {
 
             (Self::En, TextKey::DiscardChanges) => "Discard",
             (Self::PtBr, TextKey::DiscardChanges) => "Descartar",
+
+            (Self::En, TextKey::UsageStatsTitle) => "Usage Time",
+            (Self::PtBr, TextKey::UsageStatsTitle) => "Tempo de Uso",
+
+            (Self::En, TextKey::TotalAppTime) => "Total time in app",
+            (Self::PtBr, TextKey::TotalAppTime) => "Tempo total no aplicativo",
+
+            (Self::En, TextKey::CurrentSessionTime) => "Current session",
+            (Self::PtBr, TextKey::CurrentSessionTime) => "Sessão atual",
         }
     }
 }
@@ -711,6 +720,9 @@ pub enum TextKey {
     UnsavedChangesBody,
     SaveAndContinue,
     DiscardChanges,
+    UsageStatsTitle,
+    TotalAppTime,
+    CurrentSessionTime,
 }
 
 #[cfg(test)]

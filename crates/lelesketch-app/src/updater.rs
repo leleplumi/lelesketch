@@ -155,7 +155,7 @@ fn fetch_latest_release() -> Result<Option<UpdateStatus>, String> {
         return Ok(None);
     }
 
-    let picked = pick_windows_asset(&payload.assets);
+    let picked = pick_platform_asset(&payload.assets);
     Ok(Some(UpdateStatus::Available {
         tag: payload.tag_name,
         notes: payload.body,
@@ -165,19 +165,34 @@ fn fetch_latest_release() -> Result<Option<UpdateStatus>, String> {
     }))
 }
 
-fn pick_windows_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
-    assets
-        .iter()
-        .find(|a| {
-            let lower = a.name.to_lowercase();
-            lower.ends_with(".exe")
-        })
-        .or_else(|| {
-            assets.iter().find(|a| {
+fn is_installer_asset(lower: &str) -> bool {
+    lower.contains("setup") || lower.contains("installer")
+}
+
+fn pick_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
+    if cfg!(target_os = "windows") {
+        assets
+            .iter()
+            .find(|a| {
                 let lower = a.name.to_lowercase();
-                lower.ends_with(".zip") && (lower.contains("win") || lower.contains("lelesketch"))
+                lower.ends_with(".exe") && !is_installer_asset(&lower)
             })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let lower = a.name.to_lowercase();
+                    lower.ends_with(".zip")
+                        && (lower.contains("win") || lower.contains("lelesketch"))
+                        && !is_installer_asset(&lower)
+                })
+            })
+    } else if cfg!(target_os = "linux") {
+        assets.iter().find(|a| {
+            let lower = a.name.to_lowercase();
+            lower.ends_with(".zip") && lower.contains("linux") && !is_installer_asset(&lower)
         })
+    } else {
+        None
+    }
 }
 
 fn download_and_stage_exe(url: &str, asset_name: &str) -> Result<PathBuf, String> {
@@ -193,7 +208,12 @@ fn download_and_stage_exe(url: &str, asset_name: &str) -> Result<PathBuf, String
         .read_to_vec()
         .map_err(|e| format!("Failed reading update payload: {e}"))?;
 
-    let staged_path = std::env::temp_dir().join("lelesketch_update_staging.exe");
+    let staged_name = if cfg!(target_os = "windows") {
+        "lelesketch_update_staging.exe"
+    } else {
+        "lelesketch_update_staging"
+    };
+    let staged_path = std::env::temp_dir().join(staged_name);
     if asset_name.to_lowercase().ends_with(".zip") {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| format!("Invalid update zip archive: {e}"))?;
@@ -202,20 +222,38 @@ fn download_and_stage_exe(url: &str, asset_name: &str) -> Result<PathBuf, String
             let mut file = archive
                 .by_index(idx)
                 .map_err(|e| format!("Zip entry error: {e}"))?;
-            if file.name().to_lowercase().ends_with(".exe") {
+            let fname = file.name().to_lowercase();
+            let is_target_bin = if cfg!(target_os = "windows") {
+                fname.ends_with(".exe") && !is_installer_asset(&fname)
+            } else {
+                !file.is_dir() && (fname == "lelesketch" || fname.ends_with("/lelesketch"))
+            };
+            if is_target_bin {
                 let mut buf = Vec::new();
                 file.read_to_end(&mut buf)
-                    .map_err(|e| format!("Failed extracting exe: {e}"))?;
+                    .map_err(|e| format!("Failed extracting binary: {e}"))?;
                 found = Some(buf);
                 break;
             }
         }
-        let exe_bytes = found.ok_or_else(|| "No .exe binary found inside zip asset".to_owned())?;
-        fs::write(&staged_path, exe_bytes)
-            .map_err(|e| format!("Failed writing staged exe: {e}"))?;
+        let bin_bytes =
+            found.ok_or_else(|| "No application binary found inside zip asset".to_owned())?;
+        fs::write(&staged_path, bin_bytes)
+            .map_err(|e| format!("Failed writing staged binary: {e}"))?;
     } else {
-        fs::write(&staged_path, bytes).map_err(|e| format!("Failed writing staged exe: {e}"))?;
+        fs::write(&staged_path, bytes).map_err(|e| format!("Failed writing staged binary: {e}"))?;
     }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&staged_path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&staged_path, perms);
+        }
+    }
+
     Ok(staged_path)
 }
 

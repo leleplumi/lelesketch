@@ -1,0 +1,20 @@
+[package]
+name = "lelesketch-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Windows installer and uninstaller for lelesketch"
+
+[features]
+default = []
+bundled = []
+
+[dependencies]
+lelesketch-core = { path = "../lelesketch-core" }
+eframe = "0.38.0"
+egui = "0.38.0"
+flate2 = "1.0"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

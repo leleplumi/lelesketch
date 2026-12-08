@@ -39,7 +39,9 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
   - Application window icon and embedded Windows executable `.ico` resource generated from `llsketch.png` via `build.rs` (`winresource`).
   - Dirty-state tracking (`*` indicator in window title & status bar) and an **Unsaved Changes** confirmation dialog (`Save & Continue` / `Discard Changes` / `Cancel`) guarding window close (`X`), **New Project**, and **Open Project** (`File` menu, `Ctrl+O`, or `.lele` drag-and-drop).
   - Full structural Undo/Redo (`HistoryEntry`, `Ctrl+Z` / `Ctrl+Y`) across layer actions (add, duplicate, paste, image import, delete, merge down, reorder, rename, visibility, blend mode, alpha lock, lock, opacity) and timeline frame actions (add, duplicate, paste, delete, reorder, blank keyframe, hold duration).
-  - Optional private `gift-edition` Cargo feature for embedding a custom first-launch welcome letter modal with a 10-second confirmation timer from git-ignored local assets.
+  - Global accumulated app usage timer (`total_usage_secs` persisted in `config.json`) + current session timer shown in Settings (`General` tab).
+  - Dedicated installers & release packaging: Windows GUI installer/uninstaller crate (`lelesketch-setup` creating Start Menu/Desktop shortcuts, `.lele` file association, and Windows Apps & Features uninstaller), Linux installer script (`packaging/linux/install.sh` setting up `~/.local/bin`, `.desktop`, icon, and `.lele` MIME type), local build script (`scripts/build-releases.ps1`), and GitHub Actions release workflow (`.github/workflows/release.yml`).
+  - Optional private `gift-edition` Cargo feature for embedding a custom first-launch welcome letter modal with a 30-second confirmation timer from git-ignored local assets.
   - Added root MIT `LICENSE` and updated `README.md` with full v0.1.0 features, build commands, and shortcut reference.
 
 ### Fixed

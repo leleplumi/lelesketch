@@ -303,6 +303,8 @@ pub(crate) struct UserConfig {
     pub(crate) shortcuts: ShortcutMap,
     #[serde(default)]
     pub(crate) welcome_gift_seen: bool,
+    #[serde(default)]
+    pub(crate) total_usage_secs: u64,
 }
 
 impl Default for UserConfig {
@@ -316,6 +318,7 @@ impl Default for UserConfig {
                 .collect(),
             shortcuts: ShortcutMap::default(),
             welcome_gift_seen: false,
+            total_usage_secs: 0,
         }
     }
 }

@@ -25,12 +25,20 @@ A lightweight, responsive 2D raster frame-by-frame animation and sketching deskt
   - Export **PNG**, **PNG Sequence**, **Animated GIF**, **WAV Audio**, and **MP4 Video** (with optional synced audio muxing when `ffmpeg` is available on `PATH`)
 - **Studio Quality of Life**
   - Runtime UI switching between **English (`en`)** and **Português (`pt-BR`)**
+  - Global accumulated app time & current session timer in **Settings -> General**
   - Customizable keyboard shortcuts in Settings, right-click canvas Quick Pop-Up Palette, Discord Rich Presence, and GitHub Releases auto-update checker
+  - Native Windows per-user GUI installer (`lelesketch-windows-x86_64-setup.exe`) and Linux desktop installer (`install.sh`) adding Start Menu / application launcher shortcuts and `.lele` file associations
 
 ## Workspace Structure
 
 - `crates/lelesketch-core` — Headless domain logic: project/timeline model, sparse layer cels, raster pixel buffers, brush stamping, flood fill, selection/transform math, compact delta undo/redo, `.lele` serialization, audio peak/WAV export, exporters, and `en`/`pt-BR` i18n strings.
 - `crates/lelesketch-app` (binary `lelesketch`) — `eframe` + `wgpu` desktop UI, canvas viewport, dockers, timeline, audio playback (`rodio`), settings, and GitHub auto-updater.
+- `crates/lelesketch-setup` (binary `lelesketch-setup`) — Windows GUI installer/uninstaller creating Start Menu & Desktop shortcuts, `.lele` file association, and Apps & Features entry.
+
+## Installation (Releases)
+
+- **Windows:** Download and run `lelesketch-windows-x86_64-setup.exe` from the [GitHub Releases](https://github.com/leleplumi/lelesketch/releases) page (or extract `lelesketch-windows-x86_64.exe` for portable use).
+- **Linux:** Download `lelesketch-linux-x86_64.tar.gz`, extract it, and run `./install.sh` (or install directly with `curl -fsSL https://github.com/leleplumi/lelesketch/releases/latest/download/install.sh | sh`) to install into `~/.local/bin` and add the desktop application menu entry. Run `./install.sh --uninstall` to remove.
 
 ## Build & Run
 

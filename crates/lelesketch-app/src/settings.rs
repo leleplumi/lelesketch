@@ -224,7 +224,59 @@ impl LelesketchApp {
             self.save_config();
         }
 
-        ui.add_space(14.0);
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(self.t(TextKey::UsageStatsTitle))
+                .strong()
+                .size(13.0)
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(4.0);
+        egui::Frame::NONE
+            .fill(BG_PANEL_DARK)
+            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(3))
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{}:", self.t(TextKey::TotalAppTime)))
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format_duration(self.total_usage_secs()))
+                                .monospace()
+                                .strong()
+                                .size(12.0)
+                                .color(ACCENT_BLUE),
+                        );
+                    });
+                });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{}:", self.t(TextKey::CurrentSessionTime)))
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format_duration(self.session_elapsed_secs()))
+                                .monospace()
+                                .size(11.5)
+                                .color(TEXT_PRIMARY),
+                        );
+                    });
+                });
+            });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+
+        ui.add_space(12.0);
         ui.separator();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -308,6 +360,7 @@ impl LelesketchApp {
                     .add(egui::Button::new(self.t(TextKey::RestartToUpdate)).selected(true))
                     .clicked()
                 {
+                    self.save_config();
                     match apply_staged_update_and_restart(&staged_exe) {
                         Ok(()) => {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -326,5 +379,21 @@ impl LelesketchApp {
                 }
             }
         }
+    }
+}
+
+fn format_duration(total_secs: u64) -> String {
+    let days = total_secs / 86_400;
+    let hours = (total_secs % 86_400) / 3_600;
+    let mins = (total_secs % 3_600) / 60;
+    let secs = total_secs % 60;
+    if days > 0 {
+        format!("{days}d {hours:02}h {mins:02}m {secs:02}s")
+    } else if hours > 0 {
+        format!("{hours}h {mins:02}m {secs:02}s")
+    } else if mins > 0 {
+        format!("{mins}m {secs:02}s")
+    } else {
+        format!("{secs}s")
     }
 }

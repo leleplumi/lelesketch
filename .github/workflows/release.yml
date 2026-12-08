@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows artifacts and bundled installer
+        shell: pwsh
+        run: ./scripts/build-releases.ps1 -SkipLinux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist/*
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux audio and desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libwayland-dev libx11-dev zip
+      - name: Build Linux binary and installer archive
+        run: |
+          cargo build --release -p lelesketch
+          mkdir -p dist/stage/lelesketch-linux-x86_64
+          cp target/release/lelesketch dist/stage/lelesketch-linux-x86_64/lelesketch
+          chmod +x dist/stage/lelesketch-linux-x86_64/lelesketch
+          cp crates/lelesketch-app/assets/icon.png dist/stage/lelesketch-linux-x86_64/icon.png
+          cp packaging/linux/install.sh dist/stage/lelesketch-linux-x86_64/install.sh
+          chmod +x dist/stage/lelesketch-linux-x86_64/install.sh
+          cp packaging/linux/install.sh dist/install.sh
+          tar -czf dist/lelesketch-linux-x86_64.tar.gz -C dist/stage lelesketch-linux-x86_64
+          zip -j dist/lelesketch-linux-x86_64.zip dist/stage/lelesketch-linux-x86_64/lelesketch
+          rm -rf dist/stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: dist/*
+
+  publish:
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

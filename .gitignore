@@ -26,3 +26,7 @@ skills-lock.json
 
 # Private gift-edition assets (not committed)
 crates/lelesketch-app/gift/
+
+# Installer bundled staging payload & release output (not committed)
+crates/lelesketch-setup/payload/
+dist/

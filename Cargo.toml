@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/lelesketch-core",
     "crates/lelesketch-app",
+    "crates/lelesketch-setup",
 ]
 default-members = ["crates/lelesketch-app"]
 
