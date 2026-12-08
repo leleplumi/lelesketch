@@ -7,7 +7,7 @@ use lelesketch_core::decode_image_bytes;
 
 use crate::theme::{BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 
-const LOCK_DURATION_SECS: f32 = 10.0;
+const LOCK_DURATION_SECS: f32 = 30.0;
 const ACCENT_ROSE: Color32 = Color32::from_rgb(225, 118, 156);
 const ACCENT_ROSE_BTN: Color32 = Color32::from_rgb(186, 68, 112);
 
@@ -72,25 +72,24 @@ impl GiftModalState {
         let card_w = (screen_rect.width() - 48.0).clamp(320.0, 560.0);
         let card_h = (screen_rect.height() - 56.0).clamp(300.0, 680.0);
 
-        let (progress, remaining_secs, can_close) = if self.locked_wait {
+        let (remaining_secs, can_close) = if self.locked_wait {
             let elapsed = self
                 .started_at
                 .get_or_insert_with(Instant::now)
                 .elapsed()
                 .as_secs_f32();
             let rem = (LOCK_DURATION_SECS - elapsed).max(0.0);
-            let prog = (elapsed / LOCK_DURATION_SECS).clamp(0.0, 1.0);
             if rem > 0.0 {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-            (prog, rem, rem <= 0.0)
+            (rem, rem <= 0.0)
         } else {
-            (1.0, 0.0, true)
+            (0.0, true)
         };
 
-        // Dark blocking backdrop so clicks behind do not interact with the studio.
+        // Backdrop stays in Order::Middle so clicking outside can never raise it above the card in Order::Foreground.
         egui::Area::new(egui::Id::NULL.with("gift_letter_backdrop"))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Middle)
             .fixed_pos(screen_rect.min)
             .show(ctx, |ui| {
                 let (_, resp) = ui.allocate_exact_size(screen_rect.size(), Sense::click());
@@ -113,7 +112,7 @@ impl GiftModalState {
                         ui.set_width(card_w);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("♥  Para você  ♥")
+                                egui::RichText::new("Para você, Noelle")
                                     .strong()
                                     .size(16.0)
                                     .color(ACCENT_ROSE),
@@ -129,7 +128,7 @@ impl GiftModalState {
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::same(14))
                             .show(ui, |ui| {
-                                let scroll_h = (card_h - 150.0).max(160.0);
+                                let scroll_h = (card_h - 135.0).max(160.0);
                                 egui::ScrollArea::vertical()
                                     .id_salt("gift_letter_scroll")
                                     .max_height(scroll_h)
@@ -164,23 +163,6 @@ impl GiftModalState {
 
                         ui.add_space(12.0);
 
-                        if self.locked_wait {
-                            let bar_w = ui.available_width();
-                            let (bar_rect, _) =
-                                ui.allocate_exact_size(Vec2::new(bar_w, 4.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(bar_rect, 2.0, Color32::from_rgb(44, 46, 54));
-                            let fill_w = (bar_rect.width() * progress).max(0.0);
-                            if fill_w > 0.0 {
-                                let fill_rect = egui::Rect::from_min_size(
-                                    bar_rect.min,
-                                    Vec2::new(fill_w, bar_rect.height()),
-                                );
-                                ui.painter().rect_filled(fill_rect, 2.0, ACCENT_ROSE);
-                            }
-                            ui.add_space(10.0);
-                        }
-
                         ui.horizontal(|ui| {
                             if self.locked_wait && !can_close {
                                 let secs_left = remaining_secs.ceil() as u32;
@@ -201,9 +183,9 @@ impl GiftModalState {
                                             remaining_secs.ceil() as u32
                                         )
                                     } else if self.locked_wait {
-                                        "Li tudo, começar a desenhar ♥".to_owned()
+                                        "Li tudo, começar a desenhar".to_owned()
                                     } else {
-                                        "Fechar cartinha ♥".to_owned()
+                                        "Fechar cartinha".to_owned()
                                     };
                                     let btn = if can_close {
                                         egui::Button::new(
