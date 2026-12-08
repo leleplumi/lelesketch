@@ -1436,8 +1436,8 @@ impl LelesketchApp {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("Carta")
-                                    .size(11.5)
+                                egui::RichText::new("♥")
+                                    .size(12.5)
                                     .color(Color32::from_rgb(225, 118, 156)),
                             )
                             .frame(false),
