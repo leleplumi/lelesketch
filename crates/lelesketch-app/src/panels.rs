@@ -1,7 +1,9 @@
 //! Right dockers (Color Selector, Layer Tracks, Brush Presets) and multi-track Dope-Sheet Timeline.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use lelesketch_core::{AudioTrack, BlendMode, BrushPreset, PEAKS_PER_SECOND, Rgba, TextKey};
+use lelesketch_core::{
+    AudioTrack, BlendMode, BrushPreset, HistoryEntry, PEAKS_PER_SECOND, Rgba, TextKey,
+};
 
 use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{
@@ -157,9 +159,16 @@ impl LelesketchApp {
                                     .changed()
                                     && let Some(layer) = self.project.active_layer_mut()
                                 {
+                                    let before = layer.meta_snapshot();
+                                    let layer_id = layer.id;
                                     layer.blend_mode = cur_blend;
+                                    let after = layer.meta_snapshot();
+                                    self.push_history(HistoryEntry::LayerProps {
+                                        layer_id,
+                                        before,
+                                        after,
+                                    });
                                     self.invalidate_full_canvas();
-                                    self.mark_unsaved();
                                 }
                             }
                         });
@@ -176,9 +185,16 @@ impl LelesketchApp {
                     {
                         cur_alpha_lock = !cur_alpha_lock;
                         if let Some(layer) = self.project.active_layer_mut() {
+                            let before = layer.meta_snapshot();
+                            let layer_id = layer.id;
                             layer.alpha_lock = cur_alpha_lock;
+                            let after = layer.meta_snapshot();
+                            self.push_history(HistoryEntry::LayerProps {
+                                layer_id,
+                                before,
+                                after,
+                            });
                         }
-                        self.mark_unsaved();
                     }
 
                     if icon_button(
@@ -193,9 +209,16 @@ impl LelesketchApp {
                     {
                         cur_locked = !cur_locked;
                         if let Some(layer) = self.project.active_layer_mut() {
+                            let before = layer.meta_snapshot();
+                            let layer_id = layer.id;
                             layer.locked = cur_locked;
+                            let after = layer.meta_snapshot();
+                            self.push_history(HistoryEntry::LayerProps {
+                                layer_id,
+                                before,
+                                after,
+                            });
                         }
-                        self.mark_unsaved();
                     }
                 });
 
@@ -209,11 +232,50 @@ impl LelesketchApp {
                     &op_txt,
                     &mut cur_op_pct,
                     0.0..=100.0,
-                ) && let Some(layer) = self.project.active_layer_mut()
+                ) {
+                    let active_id = self.project.active_layer_ref().map(|l| l.id);
+                    if let Some(id) = active_id
+                        && self
+                            .pending_opacity_edit
+                            .as_ref()
+                            .is_some_and(|(prev_id, _)| *prev_id != id)
+                        && let Some((prev_id, before)) = self.pending_opacity_edit.take()
+                        && let Some(after) = self
+                            .project
+                            .layers
+                            .iter()
+                            .find(|l| l.id == prev_id)
+                            .map(|l| l.meta_snapshot())
+                    {
+                        self.push_history(HistoryEntry::LayerProps {
+                            layer_id: prev_id,
+                            before,
+                            after,
+                        });
+                    }
+                    if let Some(layer) = self.project.active_layer_mut() {
+                        if self.pending_opacity_edit.is_none() {
+                            self.pending_opacity_edit = Some((layer.id, layer.meta_snapshot()));
+                        }
+                        layer.opacity = (cur_op_pct / 100.0).clamp(0.0, 1.0);
+                        self.invalidate_full_canvas();
+                        self.mark_unsaved();
+                    }
+                }
+                if !ui.input(|i| i.pointer.primary_down())
+                    && let Some((layer_id, before)) = self.pending_opacity_edit.take()
+                    && let Some(after) = self
+                        .project
+                        .layers
+                        .iter()
+                        .find(|l| l.id == layer_id)
+                        .map(|l| l.meta_snapshot())
                 {
-                    layer.opacity = (cur_op_pct / 100.0).clamp(0.0, 1.0);
-                    self.invalidate_full_canvas();
-                    self.mark_unsaved();
+                    self.push_history(HistoryEntry::LayerProps {
+                        layer_id,
+                        before,
+                        after,
+                    });
                 }
 
                 ui.add_space(5.0);
@@ -221,6 +283,11 @@ impl LelesketchApp {
                 let active_layer = self.project.active_layer;
                 let mut new_active = None;
                 let mut toggled_vis = false;
+                let mut toggled_vis_prop: Option<(
+                    u64,
+                    lelesketch_core::LayerMetaSnapshot,
+                    lelesketch_core::LayerMetaSnapshot,
+                )> = None;
                 let mut start_rename: Option<usize> = None;
                 let mut commit_rename = false;
 
@@ -335,7 +402,10 @@ impl LelesketchApp {
                                             .interact_pointer_pos()
                                             .is_some_and(|p| eye_zone.expand(3.0).contains(p))
                                         {
+                                            let before = layer.meta_snapshot();
                                             layer.visible = !layer.visible;
+                                            let after = layer.meta_snapshot();
+                                            toggled_vis_prop = Some((layer.id, before, after));
                                             toggled_vis = true;
                                         } else {
                                             new_active = Some(idx);
@@ -410,14 +480,18 @@ impl LelesketchApp {
                                         match action {
                                             1 => start_rename = Some(idx),
                                             2 => {
-                                                self.project.duplicate_active_layer();
-                                                self.mark_unsaved();
-                                                toggled_vis = true;
+                                                if let Some(entry) =
+                                                    self.project.duplicate_active_layer()
+                                                {
+                                                    self.push_history(entry);
+                                                    toggled_vis = true;
+                                                }
                                             }
                                             3 => {
-                                                if self.project.merge_active_layer_down() {
-                                                    self.history.clear();
-                                                    self.mark_unsaved();
+                                                if let Some(entry) =
+                                                    self.project.merge_active_layer_down()
+                                                {
+                                                    self.push_history(entry);
                                                     toggled_vis = true;
                                                 }
                                             }
@@ -437,9 +511,12 @@ impl LelesketchApp {
                                                 }
                                             }
                                             6 => {
-                                                self.project.delete_active_layer();
-                                                self.mark_unsaved();
-                                                toggled_vis = true;
+                                                if let Some(entry) =
+                                                    self.project.delete_active_layer()
+                                                {
+                                                    self.push_history(entry);
+                                                    toggled_vis = true;
+                                                }
                                             }
                                             7 => self.copy_active_layer(),
                                             8 => self.paste_clipboard(),
@@ -450,13 +527,28 @@ impl LelesketchApp {
                             });
                     });
 
+                if let Some((layer_id, before, after)) = toggled_vis_prop {
+                    self.push_history(HistoryEntry::LayerProps {
+                        layer_id,
+                        before,
+                        after,
+                    });
+                }
+
                 if commit_rename && let Some(idx) = self.renaming_layer.take() {
                     let trimmed = self.rename_buffer.trim();
                     if !trimmed.is_empty()
                         && let Some(layer) = self.project.layers.get_mut(idx)
                     {
+                        let before = layer.meta_snapshot();
+                        let layer_id = layer.id;
                         layer.name = trimmed.to_owned();
-                        self.mark_unsaved();
+                        let after = layer.meta_snapshot();
+                        self.push_history(HistoryEntry::LayerProps {
+                            layer_id,
+                            before,
+                            after,
+                        });
                     }
                 }
                 if let Some(idx) = start_rename
@@ -489,8 +581,8 @@ impl LelesketchApp {
                     .clicked()
                     {
                         self.commit_floating_transform();
-                        self.project.add_layer(layer_prefix);
-                        self.mark_unsaved();
+                        let entry = self.project.add_layer(layer_prefix);
+                        self.push_history(entry);
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -504,8 +596,9 @@ impl LelesketchApp {
                     .clicked()
                     {
                         self.commit_floating_transform();
-                        self.project.duplicate_active_layer();
-                        self.mark_unsaved();
+                        if let Some(entry) = self.project.duplicate_active_layer() {
+                            self.push_history(entry);
+                        }
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -519,9 +612,8 @@ impl LelesketchApp {
                     .clicked()
                     {
                         self.commit_floating_transform();
-                        if self.project.merge_active_layer_down() {
-                            self.history.clear();
-                            self.mark_unsaved();
+                        if let Some(entry) = self.project.merge_active_layer_down() {
+                            self.push_history(entry);
                             self.invalidate_full_canvas();
                         }
                     }
@@ -534,9 +626,9 @@ impl LelesketchApp {
                         self.t(TextKey::MoveLayerUp),
                     )
                     .clicked()
-                        && self.project.move_active_layer_up()
+                        && let Some(entry) = self.project.move_active_layer_up()
                     {
-                        self.mark_unsaved();
+                        self.push_history(entry);
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
@@ -548,9 +640,9 @@ impl LelesketchApp {
                         self.t(TextKey::MoveLayerDown),
                     )
                     .clicked()
-                        && self.project.move_active_layer_down()
+                        && let Some(entry) = self.project.move_active_layer_down()
                     {
-                        self.mark_unsaved();
+                        self.push_history(entry);
                         self.invalidate_full_canvas();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -565,8 +657,9 @@ impl LelesketchApp {
                         .clicked()
                         {
                             self.commit_floating_transform();
-                            self.project.delete_active_layer();
-                            self.mark_unsaved();
+                            if let Some(entry) = self.project.delete_active_layer() {
+                                self.push_history(entry);
+                            }
                             self.invalidate_full_canvas();
                         }
                     });
@@ -738,8 +831,8 @@ impl LelesketchApp {
                             {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
-                                self.project.add_frame_after_active();
-                                self.mark_unsaved();
+                                let entry = self.project.add_frame_after_active();
+                                self.push_history(entry);
                                 self.invalidate_full_canvas();
                             }
                             if ui
@@ -751,8 +844,9 @@ impl LelesketchApp {
                             {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
-                                self.project.insert_blank_keyframe();
-                                self.mark_unsaved();
+                                if let Some(entry) = self.project.insert_blank_keyframe() {
+                                    self.push_history(entry);
+                                }
                                 self.invalidate_full_canvas();
                             }
                             if ui
@@ -764,8 +858,8 @@ impl LelesketchApp {
                             {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
-                                self.project.duplicate_active_frame();
-                                self.mark_unsaved();
+                                let entry = self.project.duplicate_active_frame();
+                                self.push_history(entry);
                                 self.invalidate_full_canvas();
                             }
                             let can_delete = self.project.frame_count() > 1;
@@ -780,8 +874,9 @@ impl LelesketchApp {
                                 self.commit_floating_transform();
                                 self.is_playing = false;
                                 self.audio_player.stop();
-                                self.project.delete_active_frame();
-                                self.mark_unsaved();
+                                if let Some(entry) = self.project.delete_active_frame() {
+                                    self.push_history(entry);
+                                }
                                 self.invalidate_full_canvas();
                             }
 
@@ -1053,8 +1148,11 @@ impl LelesketchApp {
                                             && to_idx != from_idx
                                         {
                                             self.commit_floating_transform();
-                                            self.project.move_frame(from_idx, to_idx);
-                                            self.mark_unsaved();
+                                            if let Some(entry) =
+                                                self.project.move_frame(from_idx, to_idx)
+                                            {
+                                                self.push_history(entry);
+                                            }
                                             self.invalidate_full_canvas();
                                         }
                                         self.timeline_reorder_drag = None;
@@ -1062,8 +1160,19 @@ impl LelesketchApp {
                                 }
 
                                 if !primary_down {
+                                    if let Some((f_idx, _, orig_hold)) =
+                                        self.timeline_hold_drag.take()
+                                        && let Some(&after_hold) =
+                                            self.project.frame_holds.get(f_idx)
+                                        && after_hold != orig_hold
+                                    {
+                                        self.push_history(HistoryEntry::FrameHold {
+                                            frame_idx: f_idx,
+                                            before_hold: orig_hold,
+                                            after_hold,
+                                        });
+                                    }
                                     self.timeline_scrubbing = false;
-                                    self.timeline_hold_drag = None;
                                     self.timeline_reorder_drag = None;
                                     self.audio_clip_drag = None;
                                 }
@@ -1409,8 +1518,8 @@ impl LelesketchApp {
                                     self.is_playing = false;
                                     self.stop_audio_playback();
                                     self.project.active_frame = self.project.frame_count() - 1;
-                                    self.project.add_frame_after_active();
-                                    self.mark_unsaved();
+                                    let entry = self.project.add_frame_after_active();
+                                    self.push_history(entry);
                                     self.invalidate_full_canvas();
                                 } else if let Some(f_idx) = clicked_ruler_frame {
                                     self.commit_floating_transform();
@@ -1448,20 +1557,21 @@ impl LelesketchApp {
                                     }
                                     ui.separator();
                                     if ui.button(self.t(TextKey::NewKeyframe)).clicked() {
-                                        self.project.insert_blank_keyframe();
-                                        self.mark_unsaved();
+                                        if let Some(entry) = self.project.insert_blank_keyframe() {
+                                            self.push_history(entry);
+                                        }
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
                                     if ui.button(self.t(TextKey::AddFrame)).clicked() {
-                                        self.project.add_frame_after_active();
-                                        self.mark_unsaved();
+                                        let entry = self.project.add_frame_after_active();
+                                        self.push_history(entry);
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
                                     if ui.button(self.t(TextKey::DuplicateFrame)).clicked() {
-                                        self.project.duplicate_active_frame();
-                                        self.mark_unsaved();
+                                        let entry = self.project.duplicate_active_frame();
+                                        self.push_history(entry);
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }
@@ -1475,8 +1585,9 @@ impl LelesketchApp {
                                     if self.project.frame_count() > 1
                                         && ui.button(self.t(TextKey::DeleteFrame)).clicked()
                                     {
-                                        self.project.delete_active_frame();
-                                        self.mark_unsaved();
+                                        if let Some(entry) = self.project.delete_active_frame() {
+                                            self.push_history(entry);
+                                        }
                                         self.invalidate_full_canvas();
                                         ui.close();
                                     }

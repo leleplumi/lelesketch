@@ -15,7 +15,7 @@ pub use canvas::{
     SymmetrySettings,
 };
 pub use document::{LayerTrack, OnionSkinSettings, Project};
-pub use history::{HistoryStack, PixelDelta, StrokeRecorder};
+pub use history::{HistoryEntry, HistoryStack, LayerMetaSnapshot, PixelDelta, StrokeRecorder};
 pub use i18n::{Language, TextKey};
 pub use io::{
     ExportOptions, decode_image_bytes, export_gif_to_file, export_png_sequence, export_png_to_file,

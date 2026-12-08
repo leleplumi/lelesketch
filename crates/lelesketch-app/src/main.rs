@@ -4,6 +4,8 @@
 mod audio_player;
 mod color_wheel;
 mod file_ui;
+#[cfg(feature = "gift-edition")]
+mod gift;
 mod icons;
 mod panels;
 mod popup;
@@ -21,8 +23,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use icons::{IconKind, icon_button};
 use lelesketch_core::{
     BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, FloatingTransform,
-    HistoryStack, Language, LayerTrack, PixelDelta, PressureMode, Project, Rgba, SelectionMask,
-    StrokeRecorder, TextKey, decode_image_bytes,
+    HistoryEntry, HistoryStack, Language, LayerMetaSnapshot, LayerTrack, PixelDelta, PressureMode,
+    Project, Rgba, SelectionMask, StrokeRecorder, TextKey, decode_image_bytes,
 };
 use settings::SettingsTab;
 use shortcuts::{AppAction, ShortcutMap, UserConfig};
@@ -205,6 +207,10 @@ pub(crate) struct LelesketchApp {
     pub(crate) current_project_path: Option<std::path::PathBuf>,
     pub(crate) status_notice: Option<(String, bool)>,
     pub(crate) updater: updater::AppUpdater,
+    pub(crate) pending_opacity_edit: Option<(u64, LayerMetaSnapshot)>,
+    welcome_gift_seen: bool,
+    #[cfg(feature = "gift-edition")]
+    gift_modal: gift::GiftModalState,
     pub(crate) has_unsaved_changes: bool,
     pub(crate) pending_discard_action: Option<PendingDiscardAction>,
     pub(crate) allow_close: bool,
@@ -316,6 +322,10 @@ impl LelesketchApp {
             current_project_path: None,
             status_notice: None,
             updater: updater::AppUpdater::new(),
+            pending_opacity_edit: None,
+            welcome_gift_seen: cfg.welcome_gift_seen,
+            #[cfg(feature = "gift-edition")]
+            gift_modal: gift::GiftModalState::new(cfg.welcome_gift_seen),
             has_unsaved_changes: false,
             pending_discard_action: None,
             allow_close: false,
@@ -327,8 +337,8 @@ impl LelesketchApp {
         self.has_unsaved_changes = true;
     }
 
-    pub(crate) fn push_history(&mut self, delta: PixelDelta) {
-        self.history.push(delta);
+    pub(crate) fn push_history(&mut self, entry: impl Into<HistoryEntry>) {
+        self.history.push(entry);
         self.has_unsaved_changes = true;
     }
 
@@ -393,6 +403,7 @@ impl LelesketchApp {
             },
             palette: self.palette.iter().map(|c| [c.r, c.g, c.b, c.a]).collect(),
             shortcuts: self.shortcuts.clone(),
+            welcome_gift_seen: self.welcome_gift_seen,
         };
         cfg.save();
     }
@@ -704,14 +715,14 @@ impl LelesketchApp {
             }
             AppClipboard::Layer(layer) => {
                 self.commit_floating_transform();
-                self.project.paste_layer(layer);
-                self.mark_unsaved();
+                let entry = self.project.paste_layer(layer);
+                self.push_history(entry);
                 self.invalidate_full_canvas();
             }
             AppClipboard::Frame { hold, cels } => {
                 self.commit_floating_transform();
-                self.project.paste_frame_snapshot(hold, &cels);
-                self.mark_unsaved();
+                let entry = self.project.paste_frame_snapshot(hold, &cels);
+                self.push_history(entry);
                 self.invalidate_full_canvas();
             }
         }
@@ -758,8 +769,9 @@ impl LelesketchApp {
                 self.copy_active_layer();
                 if self.project.layers.len() > 1 {
                     self.commit_floating_transform();
-                    self.project.delete_active_layer();
-                    self.mark_unsaved();
+                    if let Some(entry) = self.project.delete_active_layer() {
+                        self.push_history(entry);
+                    }
                     self.invalidate_full_canvas();
                 }
             }
@@ -768,8 +780,9 @@ impl LelesketchApp {
                 if self.project.frame_count() > 1 {
                     self.commit_floating_transform();
                     self.is_playing = false;
-                    self.project.delete_active_frame();
-                    self.mark_unsaved();
+                    if let Some(entry) = self.project.delete_active_frame() {
+                        self.push_history(entry);
+                    }
                     self.invalidate_full_canvas();
                 }
             }
@@ -782,8 +795,9 @@ impl LelesketchApp {
             WorkRegion::Layers => {
                 if self.project.layers.len() > 1 {
                     self.commit_floating_transform();
-                    self.project.delete_active_layer();
-                    self.mark_unsaved();
+                    if let Some(entry) = self.project.delete_active_layer() {
+                        self.push_history(entry);
+                    }
                     self.invalidate_full_canvas();
                 }
             }
@@ -791,8 +805,9 @@ impl LelesketchApp {
                 if self.project.frame_count() > 1 {
                     self.commit_floating_transform();
                     self.is_playing = false;
-                    self.project.delete_active_frame();
-                    self.mark_unsaved();
+                    if let Some(entry) = self.project.delete_active_frame() {
+                        self.push_history(entry);
+                    }
                     self.invalidate_full_canvas();
                 }
             }
@@ -802,8 +817,8 @@ impl LelesketchApp {
 
     fn perform_undo(&mut self) {
         self.cancel_floating_transform();
-        if let Some(delta) = self.history.pop_undo()
-            && self.project.apply_delta(&delta, true)
+        if let Some(entry) = self.history.pop_undo()
+            && self.project.apply_history_entry(&entry, true)
         {
             self.is_playing = false;
             self.mark_unsaved();
@@ -813,8 +828,8 @@ impl LelesketchApp {
 
     fn perform_redo(&mut self) {
         self.cancel_floating_transform();
-        if let Some(delta) = self.history.pop_redo()
-            && self.project.apply_delta(&delta, false)
+        if let Some(entry) = self.history.pop_redo()
+            && self.project.apply_history_entry(&entry, false)
         {
             self.is_playing = false;
             self.mark_unsaved();
@@ -1110,24 +1125,25 @@ impl LelesketchApp {
                 self.commit_floating_transform();
                 self.is_playing = false;
                 self.audio_player.stop();
-                self.project.add_frame_after_active();
-                self.mark_unsaved();
+                let entry = self.project.add_frame_after_active();
+                self.push_history(entry);
                 self.invalidate_full_canvas();
             }
             AppAction::NewKeyframe => {
                 self.commit_floating_transform();
                 self.is_playing = false;
                 self.audio_player.stop();
-                self.project.insert_blank_keyframe();
-                self.mark_unsaved();
+                if let Some(entry) = self.project.insert_blank_keyframe() {
+                    self.push_history(entry);
+                }
                 self.invalidate_full_canvas();
             }
             AppAction::DuplicateFrame => {
                 self.commit_floating_transform();
                 self.is_playing = false;
                 self.audio_player.stop();
-                self.project.duplicate_active_frame();
-                self.mark_unsaved();
+                let entry = self.project.duplicate_active_frame();
+                self.push_history(entry);
                 self.invalidate_full_canvas();
             }
         }
@@ -1415,6 +1431,22 @@ impl LelesketchApp {
                         .on_hover_text(version_tip);
                     if title_resp.clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(updater::REPO_URL));
+                    }
+                    #[cfg(feature = "gift-edition")]
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("♥")
+                                    .size(12.5)
+                                    .color(Color32::from_rgb(225, 118, 156)),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Reler cartinha ♥")
+                        .clicked()
+                    {
+                        self.gift_modal.reopen();
                     }
                     ui.separator();
                     self.render_file_menu(ui);
@@ -2724,7 +2756,12 @@ impl eframe::App for LelesketchApp {
         if self.audio_previewing && !self.audio_player.is_active() {
             self.audio_previewing = false;
         }
-        if self.pending_discard_action.is_none() {
+        #[cfg(feature = "gift-edition")]
+        let gift_blocking = self.gift_modal.open;
+        #[cfg(not(feature = "gift-edition"))]
+        let gift_blocking = false;
+
+        if !gift_blocking && self.pending_discard_action.is_none() {
             self.handle_shortcuts(&ctx);
         }
         self.advance_playback(&ctx);
@@ -2740,6 +2777,11 @@ impl eframe::App for LelesketchApp {
         self.render_new_project_modal(&ctx);
         self.render_export_modal(&ctx);
         self.render_unsaved_changes_modal(&ctx);
+        #[cfg(feature = "gift-edition")]
+        if self.gift_modal.render(&ctx) && !self.welcome_gift_seen {
+            self.welcome_gift_seen = true;
+            self.save_config();
+        }
         self.sync_window_title(&ctx);
 
         if self.pending_dirty.is_some() || self.xform_dirty {

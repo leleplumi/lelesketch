@@ -1,6 +1,18 @@
-//! Compact dirty-region undo/redo history for raster strokes, fills, and transforms.
+//! Compact dirty-region and structural undo/redo history for raster, layer, and timeline edits.
 
-use crate::canvas::{CanvasBuffer, DirtyRect};
+use crate::canvas::{BlendMode, CanvasBuffer, DirtyRect};
+use crate::document::LayerTrack;
+
+/// Snapshot of a layer's non-pixel metadata for undoable property edits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerMetaSnapshot {
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub alpha_lock: bool,
+    pub opacity: f32,
+    pub blend_mode: BlendMode,
+}
 
 /// Reversible pixel edit restricted to a single [`DirtyRect`] on one layer track and frame.
 #[derive(Debug, Clone)]
@@ -12,11 +24,81 @@ pub struct PixelDelta {
     pub after_rgba: Vec<u8>,
 }
 
-/// Bounded undo/redo stack for raster layer edits.
+/// Reversible edit entry stored in [`HistoryStack`].
+#[derive(Debug, Clone)]
+pub enum HistoryEntry {
+    Pixels(PixelDelta),
+    InsertLayer {
+        idx: usize,
+        layer: LayerTrack,
+        prev_active_layer: usize,
+        next_active_layer: usize,
+    },
+    DeleteLayer {
+        idx: usize,
+        layer: LayerTrack,
+        prev_active_layer: usize,
+        next_active_layer: usize,
+    },
+    MoveLayer {
+        from_idx: usize,
+        to_idx: usize,
+    },
+    MergeLayerDown {
+        upper_idx: usize,
+        upper: LayerTrack,
+        lower_before: LayerTrack,
+        lower_after: LayerTrack,
+    },
+    LayerProps {
+        layer_id: u64,
+        before: LayerMetaSnapshot,
+        after: LayerMetaSnapshot,
+    },
+    InsertFrame {
+        idx: usize,
+        hold: u32,
+        cels: Vec<(u64, CanvasBuffer)>,
+        prev_active_frame: usize,
+        next_active_frame: usize,
+    },
+    DeleteFrame {
+        idx: usize,
+        hold: u32,
+        cels: Vec<(u64, CanvasBuffer)>,
+        prev_active_frame: usize,
+        next_active_frame: usize,
+    },
+    ReplaceCel {
+        layer_id: u64,
+        frame_idx: usize,
+        before_cel: Option<CanvasBuffer>,
+        after_cel: Option<CanvasBuffer>,
+        prev_active_layer: usize,
+        prev_active_frame: usize,
+    },
+    MoveFrame {
+        from_idx: usize,
+        to_idx: usize,
+    },
+    FrameHold {
+        frame_idx: usize,
+        before_hold: u32,
+        after_hold: u32,
+    },
+}
+
+impl From<PixelDelta> for HistoryEntry {
+    fn from(delta: PixelDelta) -> Self {
+        Self::Pixels(delta)
+    }
+}
+
+/// Bounded undo/redo stack for raster, layer, and timeline edits.
 #[derive(Debug, Clone, Default)]
 pub struct HistoryStack {
-    undo_stack: Vec<PixelDelta>,
-    redo_stack: Vec<PixelDelta>,
+    undo_stack: Vec<HistoryEntry>,
+    redo_stack: Vec<HistoryEntry>,
     max_entries: usize,
 }
 
@@ -30,14 +112,32 @@ impl HistoryStack {
         }
     }
 
-    pub fn push(&mut self, delta: PixelDelta) {
-        if delta.before_rgba == delta.after_rgba {
+    pub fn push(&mut self, entry: impl Into<HistoryEntry>) {
+        let entry = entry.into();
+        let is_noop = match &entry {
+            HistoryEntry::Pixels(d) => d.before_rgba == d.after_rgba,
+            HistoryEntry::LayerProps { before, after, .. } => before == after,
+            HistoryEntry::FrameHold {
+                before_hold,
+                after_hold,
+                ..
+            } => before_hold == after_hold,
+            HistoryEntry::MoveLayer { from_idx, to_idx }
+            | HistoryEntry::MoveFrame { from_idx, to_idx } => from_idx == to_idx,
+            HistoryEntry::InsertLayer { .. }
+            | HistoryEntry::DeleteLayer { .. }
+            | HistoryEntry::MergeLayerDown { .. }
+            | HistoryEntry::InsertFrame { .. }
+            | HistoryEntry::DeleteFrame { .. }
+            | HistoryEntry::ReplaceCel { .. } => false,
+        };
+        if is_noop {
             return;
         }
         if self.undo_stack.len() >= self.max_entries {
             self.undo_stack.remove(0);
         }
-        self.undo_stack.push(delta);
+        self.undo_stack.push(entry);
         self.redo_stack.clear();
     }
 
@@ -56,16 +156,16 @@ impl HistoryStack {
         self.redo_stack.clear();
     }
 
-    pub fn pop_undo(&mut self) -> Option<PixelDelta> {
-        let delta = self.undo_stack.pop()?;
-        self.redo_stack.push(delta.clone());
-        Some(delta)
+    pub fn pop_undo(&mut self) -> Option<HistoryEntry> {
+        let entry = self.undo_stack.pop()?;
+        self.redo_stack.push(entry.clone());
+        Some(entry)
     }
 
-    pub fn pop_redo(&mut self) -> Option<PixelDelta> {
-        let delta = self.redo_stack.pop()?;
-        self.undo_stack.push(delta.clone());
-        Some(delta)
+    pub fn pop_redo(&mut self) -> Option<HistoryEntry> {
+        let entry = self.redo_stack.pop()?;
+        self.undo_stack.push(entry.clone());
+        Some(entry)
     }
 }
 
@@ -140,11 +240,15 @@ mod tests {
         let mut history = HistoryStack::new(32);
         history.push(delta);
 
-        let undo = history.pop_undo().unwrap();
+        let HistoryEntry::Pixels(undo) = history.pop_undo().unwrap() else {
+            panic!("expected pixel delta");
+        };
         buf.apply_region_rgba(undo.rect, &undo.before_rgba);
         assert_eq!(buf.pixel(12, 8).unwrap().a, 0);
 
-        let redo = history.pop_redo().unwrap();
+        let HistoryEntry::Pixels(redo) = history.pop_redo().unwrap() else {
+            panic!("expected pixel delta");
+        };
         buf.apply_region_rgba(redo.rect, &redo.after_rgba);
         assert!(buf.pixel(12, 8).unwrap().a > 0);
     }

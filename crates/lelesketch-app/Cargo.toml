@@ -6,6 +6,10 @@ license.workspace = true
 authors.workspace = true
 description = "2D raster frame-by-frame animation and sketching app"
 
+[features]
+default = []
+gift-edition = []
+
 [dependencies]
 lelesketch-core = { path = "../lelesketch-core" }
 eframe = "0.38.0"

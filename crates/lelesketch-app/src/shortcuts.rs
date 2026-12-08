@@ -301,6 +301,8 @@ pub(crate) struct UserConfig {
     pub(crate) language: String,
     pub(crate) palette: Vec<[u8; 4]>,
     pub(crate) shortcuts: ShortcutMap,
+    #[serde(default)]
+    pub(crate) welcome_gift_seen: bool,
 }
 
 impl Default for UserConfig {
@@ -313,6 +315,7 @@ impl Default for UserConfig {
                 .map(|c| [c.r, c.g, c.b, c.a])
                 .collect(),
             shortcuts: ShortcutMap::default(),
+            welcome_gift_seen: false,
         }
     }
 }

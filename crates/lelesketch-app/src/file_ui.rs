@@ -277,8 +277,8 @@ impl LelesketchApp {
             Ok(buf) => {
                 self.commit_floating_transform();
                 let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Image");
-                self.project.add_image_layer(name, &buf);
-                self.mark_unsaved();
+                let entry = self.project.add_image_layer(name, &buf);
+                self.push_history(entry);
                 self.invalidate_full_canvas();
                 self.status_notice = None;
             }

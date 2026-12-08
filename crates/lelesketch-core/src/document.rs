@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio::AudioTrack;
 use crate::canvas::{BlendMode, BrushSettings, CanvasBuffer, DirtyRect, Rgba, SymmetrySettings};
-use crate::history::PixelDelta;
+use crate::history::{HistoryEntry, LayerMetaSnapshot, PixelDelta};
 use crate::selection::SelectionMask;
 use crate::text::{TextStamp, rasterize_text};
 
@@ -60,6 +60,29 @@ impl LayerTrack {
             blend_mode: BlendMode::Normal,
             cels,
         }
+    }
+
+    /// Captures reversible metadata for undo/redo of layer properties.
+    #[must_use]
+    pub fn meta_snapshot(&self) -> LayerMetaSnapshot {
+        LayerMetaSnapshot {
+            name: self.name.clone(),
+            visible: self.visible,
+            locked: self.locked,
+            alpha_lock: self.alpha_lock,
+            opacity: self.opacity,
+            blend_mode: self.blend_mode,
+        }
+    }
+
+    /// Applies a previously captured [`LayerMetaSnapshot`] to this layer.
+    pub fn apply_meta_snapshot(&mut self, snap: &LayerMetaSnapshot) {
+        self.name = snap.name.clone();
+        self.visible = snap.visible;
+        self.locked = snap.locked;
+        self.alpha_lock = snap.alpha_lock;
+        self.opacity = snap.opacity;
+        self.blend_mode = snap.blend_mode;
     }
 
     /// Returns `true` if this layer has an explicit keyframe cel at `frame_idx`.
@@ -210,29 +233,42 @@ impl Project {
     }
 
     /// Inserts a new timeline frame after `active_frame` and creates a blank cel on the active layer.
-    pub fn add_frame_after_active(&mut self) {
+    pub fn add_frame_after_active(&mut self) -> HistoryEntry {
+        let prev_active_frame = self.active_frame;
         let insert_idx = (self.active_frame + 1).min(self.frame_holds.len());
         self.frame_holds.insert(insert_idx, 1);
         for layer in &mut self.layers {
             layer.shift_cels_for_insert(insert_idx);
         }
+        let mut cels = Vec::new();
         if let Some(layer) = self.layers.get_mut(self.active_layer) {
-            layer
-                .cels
-                .insert(insert_idx, CanvasBuffer::new(self.width, self.height));
+            let blank = CanvasBuffer::new(self.width, self.height);
+            cels.push((layer.id, blank.clone()));
+            layer.cels.insert(insert_idx, blank);
         }
         self.active_frame = insert_idx;
+        HistoryEntry::InsertFrame {
+            idx: insert_idx,
+            hold: 1,
+            cels,
+            prev_active_frame,
+            next_active_frame: insert_idx,
+        }
     }
 
     /// Duplicates the active frame slot and clones the active layer's resolved cel into it.
-    pub fn duplicate_active_frame(&mut self) {
-        let src_frame = self.active_frame;
-        let hold = self.frame_holds.get(src_frame).copied().unwrap_or(1);
-        let insert_idx = (src_frame + 1).min(self.frame_holds.len());
+    pub fn duplicate_active_frame(&mut self) -> HistoryEntry {
+        let prev_active_frame = self.active_frame;
+        let hold = self
+            .frame_holds
+            .get(prev_active_frame)
+            .copied()
+            .unwrap_or(1);
+        let insert_idx = (prev_active_frame + 1).min(self.frame_holds.len());
         let cloned_cel = self
             .layers
             .get(self.active_layer)
-            .and_then(|l| l.resolved_cel(src_frame))
+            .and_then(|l| l.resolved_cel(prev_active_frame))
             .map(|(_, buf)| buf.clone())
             .unwrap_or_else(|| CanvasBuffer::new(self.width, self.height));
 
@@ -240,18 +276,34 @@ impl Project {
         for layer in &mut self.layers {
             layer.shift_cels_for_insert(insert_idx);
         }
+        let mut cels = Vec::new();
         if let Some(layer) = self.layers.get_mut(self.active_layer) {
+            cels.push((layer.id, cloned_cel.clone()));
             layer.cels.insert(insert_idx, cloned_cel);
         }
         self.active_frame = insert_idx;
+        HistoryEntry::InsertFrame {
+            idx: insert_idx,
+            hold,
+            cels,
+            prev_active_frame,
+            next_active_frame: insert_idx,
+        }
     }
 
     /// Deletes the active frame slot if more than one frame exists.
-    pub fn delete_active_frame(&mut self) {
+    pub fn delete_active_frame(&mut self) -> Option<HistoryEntry> {
         if self.frame_holds.len() <= 1 {
-            return;
+            return None;
         }
         let remove_idx = self.active_frame;
+        let hold = self.frame_holds[remove_idx];
+        let mut cels = Vec::new();
+        for layer in &self.layers {
+            if let Some(buf) = layer.cels.get(&remove_idx) {
+                cels.push((layer.id, buf.clone()));
+            }
+        }
         self.frame_holds.remove(remove_idx);
         for layer in &mut self.layers {
             layer.shift_cels_for_delete(remove_idx);
@@ -259,10 +311,16 @@ impl Project {
         if self.active_frame >= self.frame_holds.len() {
             self.active_frame = self.frame_holds.len() - 1;
         }
+        Some(HistoryEntry::DeleteFrame {
+            idx: remove_idx,
+            hold,
+            cels,
+            prev_active_frame: remove_idx,
+            next_active_frame: self.active_frame,
+        })
     }
 
-    /// Reorders a frame slot from `from_idx` to `to_idx`, remapping all layer cels cleanly.
-    pub fn move_frame(&mut self, from_idx: usize, to_idx: usize) -> bool {
+    fn move_frame_internal(&mut self, from_idx: usize, to_idx: usize) -> bool {
         let len = self.frame_holds.len();
         if from_idx >= len || to_idx >= len || from_idx == to_idx {
             return false;
@@ -297,16 +355,34 @@ impl Project {
         true
     }
 
+    /// Reorders a frame slot from `from_idx` to `to_idx`, remapping all layer cels cleanly.
+    pub fn move_frame(&mut self, from_idx: usize, to_idx: usize) -> Option<HistoryEntry> {
+        self.move_frame_internal(from_idx, to_idx)
+            .then_some(HistoryEntry::MoveFrame { from_idx, to_idx })
+    }
+
     /// Creates or resets a blank keyframe cel at `(active_layer, active_frame)`.
-    pub fn insert_blank_keyframe(&mut self) {
+    pub fn insert_blank_keyframe(&mut self) -> Option<HistoryEntry> {
         let w = self.width;
         let h = self.height;
         let frame_idx = self.active_frame;
-        if let Some(layer) = self.layers.get_mut(self.active_layer)
-            && !layer.locked
-        {
-            layer.cels.insert(frame_idx, CanvasBuffer::new(w, h));
+        let prev_active_layer = self.active_layer;
+        let layer = self.layers.get_mut(prev_active_layer)?;
+        if layer.locked {
+            return None;
         }
+        let layer_id = layer.id;
+        let before_cel = layer.cels.get(&frame_idx).cloned();
+        let blank = CanvasBuffer::new(w, h);
+        layer.cels.insert(frame_idx, blank.clone());
+        Some(HistoryEntry::ReplaceCel {
+            layer_id,
+            frame_idx,
+            before_cel,
+            after_cel: Some(blank),
+            prev_active_layer,
+            prev_active_frame: frame_idx,
+        })
     }
 
     fn layer_name_exists(&self, name: &str) -> bool {
@@ -316,7 +392,8 @@ impl Project {
     }
 
     /// Adds a new layer track above the active layer and selects it.
-    pub fn add_layer(&mut self, base_name: &str) {
+    pub fn add_layer(&mut self, base_name: &str) -> HistoryEntry {
+        let prev_active_layer = self.active_layer;
         let id = self.next_layer_id;
         self.next_layer_id += 1;
         let mut number = self.next_layer_number;
@@ -329,22 +406,26 @@ impl Project {
         };
         self.next_layer_number = number;
         let insert_idx = (self.active_layer + 1).min(self.layers.len());
-        self.layers.insert(
-            insert_idx,
-            LayerTrack::new(id, name, self.width, self.height),
-        );
+        let layer = LayerTrack::new(id, name, self.width, self.height);
+        self.layers.insert(insert_idx, layer.clone());
         self.active_layer = insert_idx;
-    }
-
-    /// Duplicates the active layer track above itself and selects the copy.
-    pub fn duplicate_active_layer(&mut self) {
-        if let Some(cloned) = self.layers.get(self.active_layer).cloned() {
-            self.paste_layer(cloned);
+        HistoryEntry::InsertLayer {
+            idx: insert_idx,
+            layer,
+            prev_active_layer,
+            next_active_layer: insert_idx,
         }
     }
 
+    /// Duplicates the active layer track above itself and selects the copy.
+    pub fn duplicate_active_layer(&mut self) -> Option<HistoryEntry> {
+        let cloned = self.layers.get(self.active_layer).cloned()?;
+        Some(self.paste_layer(cloned))
+    }
+
     /// Inserts a copied layer track above the active layer with a fresh ID and unique name.
-    pub fn paste_layer(&mut self, mut layer: LayerTrack) {
+    pub fn paste_layer(&mut self, mut layer: LayerTrack) -> HistoryEntry {
+        let prev_active_layer = self.active_layer;
         layer.id = self.next_layer_id;
         self.next_layer_id += 1;
         let base_copy = format!("{} *", layer.name);
@@ -356,8 +437,14 @@ impl Project {
         }
         layer.name = copy_name;
         let insert_idx = (self.active_layer + 1).min(self.layers.len());
-        self.layers.insert(insert_idx, layer);
+        self.layers.insert(insert_idx, layer.clone());
         self.active_layer = insert_idx;
+        HistoryEntry::InsertLayer {
+            idx: insert_idx,
+            layer,
+            prev_active_layer,
+            next_active_layer: insert_idx,
+        }
     }
 
     /// Captures the active frame's hold duration and keyframe cels across layers for clipboard copy.
@@ -379,13 +466,21 @@ impl Project {
     }
 
     /// Pastes a copied frame snapshot right after `active_frame` and selects it.
-    pub fn paste_frame_snapshot(&mut self, hold: u32, cels: &[(u64, CanvasBuffer)]) {
+    pub fn paste_frame_snapshot(
+        &mut self,
+        hold: u32,
+        cels: &[(u64, CanvasBuffer)],
+    ) -> HistoryEntry {
+        let prev_active_frame = self.active_frame;
         let insert_idx = (self.active_frame + 1).min(self.frame_holds.len());
-        self.frame_holds.insert(insert_idx, hold.max(1));
+        let clamped_hold = hold.max(1);
+        self.frame_holds.insert(insert_idx, clamped_hold);
+        let mut inserted_cels = Vec::new();
         for layer in &mut self.layers {
             layer.shift_cels_for_insert(insert_idx);
             if let Some((_, buf)) = cels.iter().find(|(id, _)| *id == layer.id) {
                 layer.cels.insert(insert_idx, buf.clone());
+                inserted_cels.push((layer.id, buf.clone()));
             }
         }
         if let Some(active) = self.layers.get_mut(self.active_layer)
@@ -393,47 +488,68 @@ impl Project {
             && let Some((_, fallback)) = cels.first()
         {
             active.cels.insert(insert_idx, fallback.clone());
+            inserted_cels.push((active.id, fallback.clone()));
         }
         self.active_frame = insert_idx;
+        HistoryEntry::InsertFrame {
+            idx: insert_idx,
+            hold: clamped_hold,
+            cels: inserted_cels,
+            prev_active_frame,
+            next_active_frame: insert_idx,
+        }
     }
 
     /// Deletes the active layer track if more than one layer exists.
-    pub fn delete_active_layer(&mut self) {
+    pub fn delete_active_layer(&mut self) -> Option<HistoryEntry> {
         if self.layers.len() <= 1 {
-            return;
+            return None;
         }
-        self.layers.remove(self.active_layer);
+        let idx = self.active_layer;
+        let removed = self.layers.remove(idx);
         if self.active_layer >= self.layers.len() {
             self.active_layer = self.layers.len() - 1;
         }
+        Some(HistoryEntry::DeleteLayer {
+            idx,
+            layer: removed,
+            prev_active_layer: idx,
+            next_active_layer: self.active_layer,
+        })
     }
 
     /// Moves the active layer track one step higher in the stack.
-    pub fn move_active_layer_up(&mut self) -> bool {
+    pub fn move_active_layer_up(&mut self) -> Option<HistoryEntry> {
         if self.active_layer + 1 >= self.layers.len() {
-            return false;
+            return None;
         }
-        self.layers.swap(self.active_layer, self.active_layer + 1);
-        self.active_layer += 1;
-        true
+        let from_idx = self.active_layer;
+        let to_idx = from_idx + 1;
+        self.layers.swap(from_idx, to_idx);
+        self.active_layer = to_idx;
+        Some(HistoryEntry::MoveLayer { from_idx, to_idx })
     }
 
     /// Moves the active layer track one step lower in the stack.
-    pub fn move_active_layer_down(&mut self) -> bool {
+    pub fn move_active_layer_down(&mut self) -> Option<HistoryEntry> {
         if self.active_layer == 0 {
-            return false;
+            return None;
         }
-        self.layers.swap(self.active_layer, self.active_layer - 1);
-        self.active_layer -= 1;
-        true
+        let from_idx = self.active_layer;
+        let to_idx = from_idx - 1;
+        self.layers.swap(from_idx, to_idx);
+        self.active_layer = to_idx;
+        Some(HistoryEntry::MoveLayer { from_idx, to_idx })
     }
 
     /// Merges the active layer down into the layer immediately below it across all keyframes.
-    pub fn merge_active_layer_down(&mut self) -> bool {
+    pub fn merge_active_layer_down(&mut self) -> Option<HistoryEntry> {
         if self.active_layer == 0 || self.active_layer >= self.layers.len() {
-            return false;
+            return None;
         }
-        let upper = self.layers.remove(self.active_layer);
+        let upper_idx = self.active_layer;
+        let lower_before = self.layers[upper_idx - 1].clone();
+        let upper = self.layers.remove(upper_idx);
         self.active_layer -= 1;
         let lower = &mut self.layers[self.active_layer];
 
@@ -453,7 +569,13 @@ impl Project {
             }
             lower.cels.insert(frame_idx, merged);
         }
-        true
+        let lower_after = lower.clone();
+        Some(HistoryEntry::MergeLayerDown {
+            upper_idx,
+            upper,
+            lower_before,
+            lower_after,
+        })
     }
 
     /// Clears the active cel (or ensures a blank keyframe at `active_frame`), returning a delta.
@@ -568,6 +690,227 @@ impl Project {
             self.active_frame = delta.frame_idx;
         }
         true
+    }
+
+    /// Applies an undo or redo [`HistoryEntry`] across pixels, layers, or timeline frames.
+    pub fn apply_history_entry(&mut self, entry: &HistoryEntry, is_undo: bool) -> bool {
+        match entry {
+            HistoryEntry::Pixels(delta) => self.apply_delta(delta, is_undo),
+            HistoryEntry::InsertLayer {
+                idx,
+                layer,
+                prev_active_layer,
+                next_active_layer,
+            } => {
+                if is_undo {
+                    if self.layers.len() <= 1 {
+                        return false;
+                    }
+                    if let Some(pos) = self.layers.iter().position(|l| l.id == layer.id) {
+                        self.layers.remove(pos);
+                    } else if *idx < self.layers.len() {
+                        self.layers.remove(*idx);
+                    }
+                    self.active_layer = (*prev_active_layer).min(self.layers.len() - 1);
+                } else {
+                    let insert_at = (*idx).min(self.layers.len());
+                    self.layers.insert(insert_at, layer.clone());
+                    self.active_layer = (*next_active_layer).min(self.layers.len() - 1);
+                }
+                true
+            }
+            HistoryEntry::DeleteLayer {
+                idx,
+                layer,
+                prev_active_layer,
+                next_active_layer,
+            } => {
+                if is_undo {
+                    let insert_at = (*idx).min(self.layers.len());
+                    self.layers.insert(insert_at, layer.clone());
+                    self.active_layer = (*prev_active_layer).min(self.layers.len() - 1);
+                } else {
+                    if self.layers.len() <= 1 {
+                        return false;
+                    }
+                    if let Some(pos) = self.layers.iter().position(|l| l.id == layer.id) {
+                        self.layers.remove(pos);
+                    } else if *idx < self.layers.len() {
+                        self.layers.remove(*idx);
+                    }
+                    self.active_layer = (*next_active_layer).min(self.layers.len() - 1);
+                }
+                true
+            }
+            HistoryEntry::MoveLayer { from_idx, to_idx } => {
+                let (a, b, target_active) = if is_undo {
+                    (*to_idx, *from_idx, *from_idx)
+                } else {
+                    (*from_idx, *to_idx, *to_idx)
+                };
+                if a >= self.layers.len() || b >= self.layers.len() {
+                    return false;
+                }
+                self.layers.swap(a, b);
+                self.active_layer = target_active.min(self.layers.len() - 1);
+                true
+            }
+            HistoryEntry::MergeLayerDown {
+                upper_idx,
+                upper,
+                lower_before,
+                lower_after,
+            } => {
+                if is_undo {
+                    let lower_idx = upper_idx.saturating_sub(1);
+                    if lower_idx >= self.layers.len() {
+                        return false;
+                    }
+                    self.layers[lower_idx] = lower_before.clone();
+                    let insert_at = (*upper_idx).min(self.layers.len());
+                    self.layers.insert(insert_at, upper.clone());
+                    self.active_layer = insert_at;
+                } else {
+                    if *upper_idx == 0 || *upper_idx >= self.layers.len() {
+                        return false;
+                    }
+                    self.layers.remove(*upper_idx);
+                    self.layers[upper_idx - 1] = lower_after.clone();
+                    self.active_layer = upper_idx - 1;
+                }
+                true
+            }
+            HistoryEntry::LayerProps {
+                layer_id,
+                before,
+                after,
+            } => {
+                let Some((layer_idx, layer)) = self
+                    .layers
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, l)| l.id == *layer_id)
+                else {
+                    return false;
+                };
+                let target = if is_undo { before } else { after };
+                layer.apply_meta_snapshot(target);
+                self.active_layer = layer_idx;
+                true
+            }
+            HistoryEntry::InsertFrame {
+                idx,
+                hold,
+                cels,
+                prev_active_frame,
+                next_active_frame,
+            } => {
+                if is_undo {
+                    if self.frame_holds.len() <= 1 || *idx >= self.frame_holds.len() {
+                        return false;
+                    }
+                    self.frame_holds.remove(*idx);
+                    for layer in &mut self.layers {
+                        layer.shift_cels_for_delete(*idx);
+                    }
+                    self.active_frame = (*prev_active_frame).min(self.frame_holds.len() - 1);
+                } else {
+                    let insert_at = (*idx).min(self.frame_holds.len());
+                    self.frame_holds.insert(insert_at, (*hold).max(1));
+                    for layer in &mut self.layers {
+                        layer.shift_cels_for_insert(insert_at);
+                        if let Some((_, buf)) = cels.iter().find(|(id, _)| *id == layer.id) {
+                            layer.cels.insert(insert_at, buf.clone());
+                        }
+                    }
+                    self.active_frame = (*next_active_frame).min(self.frame_holds.len() - 1);
+                }
+                true
+            }
+            HistoryEntry::DeleteFrame {
+                idx,
+                hold,
+                cels,
+                prev_active_frame,
+                next_active_frame,
+            } => {
+                if is_undo {
+                    let insert_at = (*idx).min(self.frame_holds.len());
+                    self.frame_holds.insert(insert_at, (*hold).max(1));
+                    for layer in &mut self.layers {
+                        layer.shift_cels_for_insert(insert_at);
+                        if let Some((_, buf)) = cels.iter().find(|(id, _)| *id == layer.id) {
+                            layer.cels.insert(insert_at, buf.clone());
+                        }
+                    }
+                    self.active_frame = (*prev_active_frame).min(self.frame_holds.len() - 1);
+                } else {
+                    if self.frame_holds.len() <= 1 || *idx >= self.frame_holds.len() {
+                        return false;
+                    }
+                    self.frame_holds.remove(*idx);
+                    for layer in &mut self.layers {
+                        layer.shift_cels_for_delete(*idx);
+                    }
+                    self.active_frame = (*next_active_frame).min(self.frame_holds.len() - 1);
+                }
+                true
+            }
+            HistoryEntry::ReplaceCel {
+                layer_id,
+                frame_idx,
+                before_cel,
+                after_cel,
+                prev_active_layer,
+                prev_active_frame,
+            } => {
+                let Some((layer_idx, layer)) = self
+                    .layers
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, l)| l.id == *layer_id)
+                else {
+                    return false;
+                };
+                let replacement = if is_undo { before_cel } else { after_cel };
+                match replacement {
+                    Some(buf) => {
+                        layer.cels.insert(*frame_idx, buf.clone());
+                    }
+                    None => {
+                        layer.cels.remove(frame_idx);
+                    }
+                }
+                self.active_layer = if is_undo {
+                    (*prev_active_layer).min(self.layers.len() - 1)
+                } else {
+                    layer_idx
+                };
+                self.active_frame = (*prev_active_frame).min(self.frame_holds.len() - 1);
+                true
+            }
+            HistoryEntry::MoveFrame { from_idx, to_idx } => {
+                if is_undo {
+                    self.move_frame_internal(*to_idx, *from_idx)
+                } else {
+                    self.move_frame_internal(*from_idx, *to_idx)
+                }
+            }
+            HistoryEntry::FrameHold {
+                frame_idx,
+                before_hold,
+                after_hold,
+            } => {
+                let Some(slot) = self.frame_holds.get_mut(*frame_idx) else {
+                    return false;
+                };
+                *slot = if is_undo { *before_hold } else { *after_hold }.max(1);
+                if *frame_idx < self.frame_holds.len() {
+                    self.active_frame = *frame_idx;
+                }
+                true
+            }
+        }
     }
 
     /// Paints a stroke segment onto the active cel, mirroring across active symmetry axes.
@@ -823,7 +1166,8 @@ impl Project {
     }
 
     /// Adds a new layer above `active_layer` initialized with `image` at `active_frame` (centered).
-    pub fn add_image_layer(&mut self, base_name: &str, image: &CanvasBuffer) {
+    pub fn add_image_layer(&mut self, base_name: &str, image: &CanvasBuffer) -> HistoryEntry {
+        let prev_active_layer = self.active_layer;
         let id = self.next_layer_id;
         self.next_layer_id += 1;
         let mut final_name = base_name.to_owned();
@@ -868,14 +1212,21 @@ impl Project {
 
         layer.cels.insert(self.active_frame, cel);
         let insert_idx = (self.active_layer + 1).min(self.layers.len());
-        self.layers.insert(insert_idx, layer);
+        self.layers.insert(insert_idx, layer.clone());
         self.active_layer = insert_idx;
+        HistoryEntry::InsertLayer {
+            idx: insert_idx,
+            layer,
+            prev_active_layer,
+            next_active_layer: insert_idx,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::HistoryStack;
 
     #[test]
     fn frame_and_layer_track_holds_work() {
@@ -923,7 +1274,7 @@ mod tests {
             .unwrap()
             .fill(Rgba::new(128, 255, 255, 255));
 
-        assert!(project.merge_active_layer_down());
+        assert!(project.merge_active_layer_down().is_some());
         assert_eq!(project.layers.len(), 1);
         let px = project.layers[0]
             .resolved_cel(0)
@@ -962,7 +1313,7 @@ mod tests {
             .fill(Rgba::BLACK);
         project.add_frame_after_active();
         project.frame_holds[1] = 3;
-        assert!(project.move_frame(1, 0));
+        assert!(project.move_frame(1, 0).is_some());
         assert_eq!(project.frame_holds[0], 3);
         assert!(project.layers[0].has_keyframe(1));
         assert!(project.layers[0].cels[&1].has_ink());
@@ -1020,5 +1371,67 @@ mod tests {
                 .g,
             140
         );
+    }
+
+    #[test]
+    fn undo_redo_restores_deleted_merged_and_reordered_layers_and_frames() {
+        let mut project = Project::new(8, 8);
+        let mut history = HistoryStack::new(64);
+        let brush = BrushSettings {
+            color: Rgba::new(220, 40, 80, 255),
+            size: 3.0,
+            hardness: 1.0,
+            ..BrushSettings::default()
+        };
+
+        // Add layer 2 and paint on it
+        let add_entry = project.add_layer("Layer");
+        history.push(add_entry);
+        let added_id = project.layers[1].id;
+        project.draw_stroke_segment(4.0, 4.0, 4.0, 4.0, &brush, None);
+        assert!(project.layers[1].cels[&0].pixel(4, 4).unwrap().a > 0);
+
+        // Delete layer 2 -> Undo restores it with same id & pixels -> Redo deletes again
+        let del_entry = project.delete_active_layer().expect("delete layer");
+        history.push(del_entry);
+        assert_eq!(project.layers.len(), 1);
+
+        let u1 = history.pop_undo().unwrap();
+        assert!(project.apply_history_entry(&u1, true));
+        assert_eq!(project.layers.len(), 2);
+        assert_eq!(project.layers[1].id, added_id);
+        assert!(project.layers[1].cels[&0].pixel(4, 4).unwrap().a > 0);
+
+        let r1 = history.pop_redo().unwrap();
+        assert!(project.apply_history_entry(&r1, false));
+        assert_eq!(project.layers.len(), 1);
+
+        // Undo deletion back, merge down, then undo merge
+        let u2 = history.pop_undo().unwrap();
+        assert!(project.apply_history_entry(&u2, true));
+        let merge_entry = project.merge_active_layer_down().expect("merge down");
+        history.push(merge_entry);
+        assert_eq!(project.layers.len(), 1);
+        assert!(project.layers[0].cels[&0].pixel(4, 4).unwrap().a > 0);
+
+        let u3 = history.pop_undo().unwrap();
+        assert!(project.apply_history_entry(&u3, true));
+        assert_eq!(project.layers.len(), 2);
+        assert_eq!(project.layers[0].cels[&0].pixel(4, 4).unwrap().a, 0);
+
+        // Add and delete a frame, then undo frame deletion
+        let f_add = project.add_frame_after_active();
+        history.push(f_add);
+        assert_eq!(project.frame_count(), 2);
+        project.draw_stroke_segment(2.0, 2.0, 2.0, 2.0, &brush, None);
+
+        let f_del = project.delete_active_frame().expect("delete frame");
+        history.push(f_del);
+        assert_eq!(project.frame_count(), 1);
+
+        let uf = history.pop_undo().unwrap();
+        assert!(project.apply_history_entry(&uf, true));
+        assert_eq!(project.frame_count(), 2);
+        assert!(project.layers[1].cels[&1].pixel(2, 2).unwrap().a > 0);
     }
 }

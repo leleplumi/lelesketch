@@ -23,3 +23,6 @@ Desktop.ini
 # Local agent skills CLI artifacts
 .agents/
 skills-lock.json
+
+# Private gift-edition assets (not committed)
+crates/lelesketch-app/gift/
