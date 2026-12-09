@@ -175,7 +175,7 @@ impl BrushPreset {
 }
 
 /// Source of brush pressure modulation (Windows Ink stylus, mouse velocity, or both).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PressureMode {
     Off,
     Pen,
@@ -213,6 +213,15 @@ pub struct BrushSettings {
     pub pressure_mode: PressureMode,
     pub pressure_size: bool,
     pub pressure_opacity: bool,
+    pub pressure_hardness: bool,
+    /// Minimum size multiplier at lightest touch (`0.02..=1.0`).
+    pub pressure_min_size: f32,
+    /// Minimum opacity multiplier at lightest touch (`0.02..=1.0`).
+    pub pressure_min_opacity: f32,
+    /// Sensitivity gamma curve (`< 1.0` softer/easier, `> 1.0` firmer).
+    pub pressure_gamma: f32,
+    /// Temporal pressure smoothing factor (`0.0..=0.85`).
+    pub pressure_smoothing: f32,
 }
 
 impl Default for BrushSettings {
@@ -228,21 +237,39 @@ impl Default for BrushSettings {
             pressure_mode: PressureMode::Auto,
             pressure_size: true,
             pressure_opacity: false,
+            pressure_hardness: false,
+            pressure_min_size: 0.15,
+            pressure_min_opacity: 0.20,
+            pressure_gamma: 1.0,
+            pressure_smoothing: 0.50,
         }
     }
 }
 
 impl BrushSettings {
+    /// Applies the configured sensitivity gamma curve to normalized pressure `0.0..=1.0`.
+    #[must_use]
+    pub fn curved_pressure(&self, raw_pressure: f32) -> f32 {
+        let gamma = self.pressure_gamma.clamp(0.3, 2.5);
+        raw_pressure.clamp(0.02, 1.0).powf(gamma).clamp(0.0, 1.0)
+    }
+
     /// Returns a dab-adjusted copy scaled by normalized pressure `0.0..=1.0`.
     #[must_use]
     pub fn with_pressure(mut self, pressure: f32) -> Self {
-        let p = pressure.clamp(0.08, 1.0);
         if self.pressure_mode != PressureMode::Off {
+            let p = self.curved_pressure(pressure);
             if self.pressure_size {
-                self.size = (self.size * (0.20 + 0.80 * p)).max(1.0);
+                let min_s = self.pressure_min_size.clamp(0.02, 1.0);
+                self.size = (self.size * (min_s + (1.0 - min_s) * p)).max(1.0);
             }
             if self.pressure_opacity {
-                self.opacity = (self.opacity * (0.25 + 0.75 * p)).clamp(0.03, 1.0);
+                let min_o = self.pressure_min_opacity.clamp(0.02, 1.0);
+                self.opacity = (self.opacity * (min_o + (1.0 - min_o) * p)).clamp(0.02, 1.0);
+            }
+            if self.pressure_hardness {
+                let min_h = 0.25 * self.hardness;
+                self.hardness = (min_h + (self.hardness - min_h) * p).clamp(0.0, 1.0);
             }
         }
         self
@@ -1115,5 +1142,35 @@ mod tests {
         };
         buf.draw_dab(10.3, 10.6, &eraser, false, None);
         assert_eq!(buf.pixel(10, 10).unwrap().a, 0);
+    }
+
+    #[test]
+    fn pressure_curve_and_minimums_scale_brush_correctly() {
+        let mut soft = BrushSettings {
+            size: 20.0,
+            opacity: 1.0,
+            hardness: 0.8,
+            pressure_mode: PressureMode::Pen,
+            pressure_size: true,
+            pressure_opacity: true,
+            pressure_hardness: true,
+            pressure_min_size: 0.10,
+            pressure_min_opacity: 0.25,
+            pressure_gamma: 0.5,
+            ..BrushSettings::default()
+        };
+        assert!(soft.curved_pressure(0.25) > 0.45);
+        let light = soft.with_pressure(0.0);
+        // gamma=0.5 amplifies low pressure (0.02^0.5 ~= 0.1414 -> size ~= 4.54)
+        assert!(light.size > 4.0 && light.size < 5.5);
+        assert!(light.opacity >= 0.30 && light.opacity <= 0.45);
+        assert!(light.hardness < 0.8);
+
+        soft.pressure_gamma = 1.0;
+        let linear_light = soft.with_pressure(0.0);
+        assert!((linear_light.size - 2.36).abs() < 0.3);
+
+        soft.pressure_gamma = 2.0;
+        assert!(soft.curved_pressure(0.5) < 0.30);
     }
 }

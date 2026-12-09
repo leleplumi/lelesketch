@@ -5,7 +5,17 @@ All notable changes to **lelesketch** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-08
+
+### Added
+- **Customizable Studio Layout & Drawing-Only Mode**:
+  - Added a `Layout` tab in Settings and a quick `Layout` dropdown in the top bar to toggle Animation (Timeline & Audio) on/off for a distraction-free drawing-only workspace, plus individual visibility toggles for the Left Tool Dock, Right Studio Dock, Color Selector, Layers, Brush Presets, and Status Bar (persisted in `config.json`).
+  - Enabled free panel resizing across the Left Tool Dock, Right Studio Dock (with responsive HSV Color Wheel scaling), Timeline panel (with dynamic grid height), lower minimum window size (`640×440`), and a draggable vertical splitter between Layers and Brush Presets.
+- **Expanded Pen & Stylus Pressure Controls**:
+  - Added a dedicated `Pen & Pressure` tab in Settings with configurable **Sensitivity Curve (Gamma)** (`Light Touch`, `Linear`, `Firm Touch`, or `0.30–2.50`), **Minimum Size %**, **Minimum Opacity %**, **Hardness** modulation, **Pressure Smoothing**, an interactive sensitivity curve graph, and a live Pressure Test Pad.
+  - Improved stylus pressure continuity across `Touch` and `PointerMoved` events and persisted pen pressure settings in `config.json`.
+
+## [0.1.0] - 2026-12-08
 
 ### Added
 - Initial project repository setup (`AGENTS.md`, `README.md`, `docs/architecture.md`, and ADR 0001).

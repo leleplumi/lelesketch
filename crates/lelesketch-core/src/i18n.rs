@@ -558,6 +558,91 @@ impl Language {
 
             (Self::En, TextKey::CurrentSessionTime) => "Current session",
             (Self::PtBr, TextKey::CurrentSessionTime) => "Sessão atual",
+
+            (Self::En, TextKey::LayoutTab) => "Layout",
+            (Self::PtBr, TextKey::LayoutTab) => "Layout",
+
+            (Self::En, TextKey::LayoutMenu) => "Layout",
+            (Self::PtBr, TextKey::LayoutMenu) => "Layout",
+
+            (Self::En, TextKey::DrawingOnlyMode) => "Drawing-only mode (hide animation)",
+            (Self::PtBr, TextKey::DrawingOnlyMode) => "Modo só desenho (ocultar animação)",
+
+            (Self::En, TextKey::AnimationTools) => "Animation (Timeline & Audio)",
+            (Self::PtBr, TextKey::AnimationTools) => "Animação (Timeline e Áudio)",
+
+            (Self::En, TextKey::ShowToolDock) => "Left Tool Dock",
+            (Self::PtBr, TextKey::ShowToolDock) => "Barra de Ferramentas (Esquerda)",
+
+            (Self::En, TextKey::ShowRightDock) => "Right Studio Dock",
+            (Self::PtBr, TextKey::ShowRightDock) => "Painel Direito",
+
+            (Self::En, TextKey::ShowColorPanel) => "Color Selector",
+            (Self::PtBr, TextKey::ShowColorPanel) => "Seletor de Cores",
+
+            (Self::En, TextKey::ShowLayersPanel) => "Layers Panel",
+            (Self::PtBr, TextKey::ShowLayersPanel) => "Painel de Camadas",
+
+            (Self::En, TextKey::ShowPresetsPanel) => "Brush Presets",
+            (Self::PtBr, TextKey::ShowPresetsPanel) => "Predefinições de Pincel",
+
+            (Self::En, TextKey::ShowStatusBar) => "Bottom Status Bar",
+            (Self::PtBr, TextKey::ShowStatusBar) => "Barra de Status (Inferior)",
+
+            (Self::En, TextKey::ResetLayout) => "Reset Layout",
+            (Self::PtBr, TextKey::ResetLayout) => "Restaurar Layout",
+
+            (Self::En, TextKey::ResizeHint) => "Drag panel edges or the Layers splitter to resize.",
+            (Self::PtBr, TextKey::ResizeHint) => {
+                "Arraste as bordas dos painéis ou a divisória de Camadas para redimensionar."
+            }
+
+            (Self::En, TextKey::PenTab) => "Pen & Pressure",
+            (Self::PtBr, TextKey::PenTab) => "Caneta e Pressão",
+
+            (Self::En, TextKey::PressureSource) => "Input Source",
+            (Self::PtBr, TextKey::PressureSource) => "Fonte de Pressão",
+
+            (Self::En, TextKey::PressureTargets) => "Modulate with Pressure",
+            (Self::PtBr, TextKey::PressureTargets) => "Modular com a Pressão",
+
+            (Self::En, TextKey::PressureHardness) => "Hardness",
+            (Self::PtBr, TextKey::PressureHardness) => "Dureza",
+
+            (Self::En, TextKey::PressureMinSize) => "Minimum Size",
+            (Self::PtBr, TextKey::PressureMinSize) => "Tamanho Mínimo",
+
+            (Self::En, TextKey::PressureMinOpacity) => "Minimum Opacity",
+            (Self::PtBr, TextKey::PressureMinOpacity) => "Opacidade Mínima",
+
+            (Self::En, TextKey::PressureCurve) => "Sensitivity Curve (Gamma)",
+            (Self::PtBr, TextKey::PressureCurve) => "Curva de Sensibilidade (Gama)",
+
+            (Self::En, TextKey::PressureSmoothing) => "Pressure Smoothing",
+            (Self::PtBr, TextKey::PressureSmoothing) => "Suavização da Pressão",
+
+            (Self::En, TextKey::CurveSoft) => "Light Touch",
+            (Self::PtBr, TextKey::CurveSoft) => "Toque Leve",
+
+            (Self::En, TextKey::CurveLinear) => "Linear",
+            (Self::PtBr, TextKey::CurveLinear) => "Linear",
+
+            (Self::En, TextKey::CurveHeavy) => "Firm Touch",
+            (Self::PtBr, TextKey::CurveHeavy) => "Mão Firme",
+
+            (Self::En, TextKey::PressureTestPad) => "Live Test Pad (draw with pen or mouse)",
+            (Self::PtBr, TextKey::PressureTestPad) => {
+                "Área de Teste ao Vivo (risque com caneta ou mouse)"
+            }
+
+            (Self::En, TextKey::PressureRaw) => "Raw",
+            (Self::PtBr, TextKey::PressureRaw) => "Bruta",
+
+            (Self::En, TextKey::PressureApplied) => "Output",
+            (Self::PtBr, TextKey::PressureApplied) => "Saída",
+
+            (Self::En, TextKey::ResetPenDefaults) => "Reset Pen Defaults",
+            (Self::PtBr, TextKey::ResetPenDefaults) => "Restaurar Caneta",
         }
     }
 }
@@ -723,6 +808,33 @@ pub enum TextKey {
     UsageStatsTitle,
     TotalAppTime,
     CurrentSessionTime,
+    LayoutTab,
+    LayoutMenu,
+    DrawingOnlyMode,
+    AnimationTools,
+    ShowToolDock,
+    ShowRightDock,
+    ShowColorPanel,
+    ShowLayersPanel,
+    ShowPresetsPanel,
+    ShowStatusBar,
+    ResetLayout,
+    ResizeHint,
+    PenTab,
+    PressureSource,
+    PressureTargets,
+    PressureHardness,
+    PressureMinSize,
+    PressureMinOpacity,
+    PressureCurve,
+    PressureSmoothing,
+    CurveSoft,
+    CurveLinear,
+    CurveHeavy,
+    PressureTestPad,
+    PressureRaw,
+    PressureApplied,
+    ResetPenDefaults,
 }
 
 #[cfg(test)]

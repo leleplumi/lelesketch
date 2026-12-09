@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Key};
-use lelesketch_core::{Language, Rgba, TextKey};
+use lelesketch_core::{BrushSettings, Language, PressureMode, Rgba, TextKey};
 use serde::{Deserialize, Serialize};
 
 /// Every bindable action in `lelesketch`.
@@ -293,6 +293,82 @@ impl ShortcutMap {
     }
 }
 
+/// Studio workspace panel visibility and resizable dimensions (`config.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct LayoutConfig {
+    pub(crate) animation_enabled: bool,
+    pub(crate) show_tool_dock: bool,
+    pub(crate) show_right_dock: bool,
+    pub(crate) show_color_panel: bool,
+    pub(crate) show_layers_panel: bool,
+    pub(crate) show_presets_panel: bool,
+    pub(crate) show_status_bar: bool,
+    pub(crate) layers_list_height: f32,
+}
+
+impl Default for LayoutConfig {
+    fn default() -> Self {
+        Self {
+            animation_enabled: true,
+            show_tool_dock: true,
+            show_right_dock: true,
+            show_color_panel: true,
+            show_layers_panel: true,
+            show_presets_panel: true,
+            show_status_bar: true,
+            layers_list_height: 150.0,
+        }
+    }
+}
+
+/// Persistent stylus/pen pressure settings (`config.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PenConfig {
+    pub(crate) pressure_mode: PressureMode,
+    pub(crate) pressure_size: bool,
+    pub(crate) pressure_opacity: bool,
+    pub(crate) pressure_hardness: bool,
+    pub(crate) pressure_min_size: f32,
+    pub(crate) pressure_min_opacity: f32,
+    pub(crate) pressure_gamma: f32,
+    pub(crate) pressure_smoothing: f32,
+}
+
+impl Default for PenConfig {
+    fn default() -> Self {
+        Self::from_brush(&BrushSettings::default())
+    }
+}
+
+impl PenConfig {
+    #[must_use]
+    pub(crate) fn from_brush(brush: &BrushSettings) -> Self {
+        Self {
+            pressure_mode: brush.pressure_mode,
+            pressure_size: brush.pressure_size,
+            pressure_opacity: brush.pressure_opacity,
+            pressure_hardness: brush.pressure_hardness,
+            pressure_min_size: brush.pressure_min_size,
+            pressure_min_opacity: brush.pressure_min_opacity,
+            pressure_gamma: brush.pressure_gamma,
+            pressure_smoothing: brush.pressure_smoothing,
+        }
+    }
+
+    pub(crate) fn apply_to(self, brush: &mut BrushSettings) {
+        brush.pressure_mode = self.pressure_mode;
+        brush.pressure_size = self.pressure_size;
+        brush.pressure_opacity = self.pressure_opacity;
+        brush.pressure_hardness = self.pressure_hardness;
+        brush.pressure_min_size = self.pressure_min_size.clamp(0.02, 1.0);
+        brush.pressure_min_opacity = self.pressure_min_opacity.clamp(0.02, 1.0);
+        brush.pressure_gamma = self.pressure_gamma.clamp(0.3, 2.5);
+        brush.pressure_smoothing = self.pressure_smoothing.clamp(0.0, 0.85);
+    }
+}
+
 /// Persistent user configuration (`config.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct UserConfig {
@@ -305,6 +381,10 @@ pub(crate) struct UserConfig {
     pub(crate) welcome_gift_seen: bool,
     #[serde(default)]
     pub(crate) total_usage_secs: u64,
+    #[serde(default)]
+    pub(crate) layout: LayoutConfig,
+    #[serde(default)]
+    pub(crate) pen: PenConfig,
 }
 
 impl Default for UserConfig {
@@ -319,6 +399,8 @@ impl Default for UserConfig {
             shortcuts: ShortcutMap::default(),
             welcome_gift_seen: false,
             total_usage_secs: 0,
+            layout: LayoutConfig::default(),
+            pen: PenConfig::default(),
         }
     }
 }
@@ -425,4 +507,27 @@ pub(crate) fn app_data_dir() -> Option<PathBuf> {
 
 fn config_path() -> Option<PathBuf> {
     app_data_dir().map(|dir| dir.join("config.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_config_roundtrips_layout_and_pen_settings() {
+        let mut cfg = UserConfig::default();
+        cfg.layout.animation_enabled = false;
+        cfg.layout.show_presets_panel = false;
+        cfg.layout.layers_list_height = 220.0;
+        cfg.pen.pressure_gamma = 1.4;
+        cfg.pen.pressure_hardness = true;
+
+        let json = serde_json::to_string(&cfg).unwrap();
+        let parsed: UserConfig = serde_json::from_str(&json).unwrap();
+        assert!(!parsed.layout.animation_enabled);
+        assert!(!parsed.layout.show_presets_panel);
+        assert!((parsed.layout.layers_list_height - 220.0).abs() < 0.01);
+        assert!((parsed.pen.pressure_gamma - 1.4).abs() < 0.01);
+        assert!(parsed.pen.pressure_hardness);
+    }
 }

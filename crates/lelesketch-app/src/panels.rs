@@ -14,10 +14,19 @@ use crate::{ActiveTool, AppClipboard, AudioClipDrag, LelesketchApp, WorkRegion};
 
 impl LelesketchApp {
     pub(crate) fn render_right_dock(&mut self, ui: &mut egui::Ui) {
+        if !self.layout.show_right_dock
+            || (!self.layout.show_color_panel
+                && !self.layout.show_layers_panel
+                && !self.layout.show_presets_panel)
+        {
+            self.layers_panel_rect = None;
+            return;
+        }
         egui::Panel::right("right_dock")
+            .resizable(true)
             .default_size(274.0)
-            .min_size(240.0)
-            .max_size(350.0)
+            .min_size(196.0)
+            .max_size(520.0)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -25,9 +34,47 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
-                self.render_color_docker(ui);
-                self.render_layers_docker(ui);
-                self.render_presets_docker(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("right_dock_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.layout.show_color_panel {
+                            self.render_color_docker(ui);
+                        }
+                        if self.layout.show_layers_panel {
+                            self.render_layers_docker(ui);
+                            let (split_rect, split_resp) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 6.0),
+                                Sense::drag(),
+                            );
+                            let line_col = if split_resp.hovered() || split_resp.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                ACCENT_BLUE
+                            } else {
+                                BORDER_SUBTLE
+                            };
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(split_rect.left() + 8.0, split_rect.center().y),
+                                    Pos2::new(split_rect.right() - 8.0, split_rect.center().y),
+                                ],
+                                Stroke::new(1.0, line_col),
+                            );
+                            if split_resp.dragged() {
+                                self.layout.layers_list_height = (self.layout.layers_list_height
+                                    + split_resp.drag_delta().y)
+                                    .clamp(84.0, 460.0);
+                            }
+                            if split_resp.drag_stopped() {
+                                self.save_config();
+                            }
+                        } else {
+                            self.layers_panel_rect = None;
+                        }
+                        if self.layout.show_presets_panel {
+                            self.render_presets_docker(ui);
+                        }
+                    });
             });
     }
 
@@ -36,9 +83,10 @@ impl LelesketchApp {
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
+                let wheel_size = (ui.available_width() - 28.0).clamp(120.0, 260.0);
                 ui.vertical_centered(|ui| {
                     let mut color = self.fg_color;
-                    if self.color_wheel.ui(ui, &mut color, 160.0) {
+                    if self.color_wheel.ui(ui, &mut color, wheel_size) {
                         self.fg_color = color;
                         if matches!(self.tool, ActiveTool::Brush | ActiveTool::Ruler) {
                             self.brush.color = color;
@@ -296,10 +344,11 @@ impl LelesketchApp {
                     .fill(BG_PANEL_DARK)
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .show(ui, |ui| {
+                        let layers_h = self.layout.layers_list_height.clamp(84.0, 460.0);
                         egui::ScrollArea::vertical()
                             .id_salt("layers_scroll")
-                            .min_scrolled_height(126.0)
-                            .max_height(154.0)
+                            .min_scrolled_height(layers_h.min(126.0))
+                            .max_height(layers_h)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 for idx in (0..layer_count).rev() {
@@ -720,8 +769,19 @@ impl LelesketchApp {
     }
 
     pub(crate) fn render_timeline_panel(&mut self, ui: &mut egui::Ui) {
+        if !self.layout.animation_enabled {
+            self.timeline_panel_rect = None;
+            if self.is_playing {
+                self.is_playing = false;
+                self.stop_audio_playback();
+            }
+            return;
+        }
         let panel_resp = egui::Panel::bottom("timeline_dock")
-            .default_size(134.0)
+            .resizable(true)
+            .default_size(154.0)
+            .min_size(104.0)
+            .max_size(440.0)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -923,9 +983,12 @@ impl LelesketchApp {
                         let total_h =
                             ruler_h + sound_row_h + (layer_count as f32 * row_h).max(48.0);
 
+                        let grid_max_h = (ui.available_height()
+                            - if self.sound_panel_open { 42.0 } else { 4.0 })
+                        .max(72.0);
                         egui::ScrollArea::both()
                             .id_salt("timeline_grid_scroll")
-                            .max_height(if self.sound_panel_open { 152.0 } else { 96.0 })
+                            .max_height(grid_max_h)
                             .show(ui, |ui| {
                                 let (grid_rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(grid_w, total_h),

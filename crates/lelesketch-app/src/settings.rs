@@ -1,10 +1,12 @@
-//! Settings window with General preferences and configurable Shortcuts editor.
+//! Settings window with Shortcuts, Layout, Pen & Pressure, and General preferences.
 
-use eframe::egui::{self, Color32, CornerRadius, Key, Stroke, Vec2};
-use lelesketch_core::{Language, TextKey};
+use eframe::egui::{self, Color32, CornerRadius, Key, Pos2, Rect, Sense, Stroke, Vec2};
+use lelesketch_core::{Language, PressureMode, TextKey};
 
 use crate::LelesketchApp;
-use crate::shortcuts::{AppAction, KeyBinding, ShortcutMap, default_palette};
+use crate::shortcuts::{
+    AppAction, KeyBinding, LayoutConfig, PenConfig, ShortcutMap, default_palette,
+};
 use crate::theme::{
     ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BORDER_SUBTLE, TEXT_MUTED,
     TEXT_PRIMARY,
@@ -15,6 +17,8 @@ use crate::updater::{UpdateStatus, apply_staged_update_and_restart};
 pub(crate) enum SettingsTab {
     #[default]
     Shortcuts,
+    Layout,
+    Pen,
     General,
 }
 
@@ -61,7 +65,7 @@ impl LelesketchApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(500.0, 520.0))
+            .default_size(Vec2::new(540.0, 560.0))
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -82,6 +86,26 @@ impl LelesketchApp {
                     }
                     if ui
                         .selectable_label(
+                            self.settings_tab == SettingsTab::Layout,
+                            self.t(TextKey::LayoutTab),
+                        )
+                        .clicked()
+                    {
+                        self.settings_tab = SettingsTab::Layout;
+                        self.rebinding_action = None;
+                    }
+                    if ui
+                        .selectable_label(
+                            self.settings_tab == SettingsTab::Pen,
+                            self.t(TextKey::PenTab),
+                        )
+                        .clicked()
+                    {
+                        self.settings_tab = SettingsTab::Pen;
+                        self.rebinding_action = None;
+                    }
+                    if ui
+                        .selectable_label(
                             self.settings_tab == SettingsTab::General,
                             self.t(TextKey::GeneralTab),
                         )
@@ -95,6 +119,8 @@ impl LelesketchApp {
 
                 match self.settings_tab {
                     SettingsTab::Shortcuts => self.render_shortcuts_tab(ui),
+                    SettingsTab::Layout => self.render_layout_tab(ui),
+                    SettingsTab::Pen => self.render_pen_tab(ui),
                     SettingsTab::General => self.render_general_tab(ui),
                 }
             });
@@ -197,6 +223,358 @@ impl LelesketchApp {
                         }
                     });
             });
+    }
+
+    fn render_layout_tab(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+
+        let mut anim_on = self.layout.animation_enabled;
+        if ui
+            .checkbox(&mut anim_on, self.t(TextKey::AnimationTools))
+            .changed()
+        {
+            self.layout.animation_enabled = anim_on;
+            if !anim_on {
+                self.is_playing = false;
+                self.stop_audio_playback();
+            }
+            self.invalidate_full_canvas();
+            changed = true;
+        }
+
+        let mut draw_only = !self.layout.animation_enabled;
+        if ui
+            .checkbox(&mut draw_only, self.t(TextKey::DrawingOnlyMode))
+            .changed()
+        {
+            self.layout.animation_enabled = !draw_only;
+            if draw_only {
+                self.is_playing = false;
+                self.stop_audio_playback();
+            }
+            self.invalidate_full_canvas();
+            changed = true;
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(6.0);
+
+        let lbl_tool = self.t(TextKey::ShowToolDock);
+        let lbl_right = self.t(TextKey::ShowRightDock);
+        let lbl_color = self.t(TextKey::ShowColorPanel);
+        let lbl_layers = self.t(TextKey::ShowLayersPanel);
+        let lbl_presets = self.t(TextKey::ShowPresetsPanel);
+        let lbl_status = self.t(TextKey::ShowStatusBar);
+
+        changed |= ui
+            .checkbox(&mut self.layout.show_tool_dock, lbl_tool)
+            .changed();
+        changed |= ui
+            .checkbox(&mut self.layout.show_right_dock, lbl_right)
+            .changed();
+
+        ui.add_enabled_ui(self.layout.show_right_dock, |ui| {
+            ui.indent("right_subpanels_indent", |ui| {
+                changed |= ui
+                    .checkbox(&mut self.layout.show_color_panel, lbl_color)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.layout.show_layers_panel, lbl_layers)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.layout.show_presets_panel, lbl_presets)
+                    .changed();
+            });
+        });
+
+        changed |= ui
+            .checkbox(&mut self.layout.show_status_bar, lbl_status)
+            .changed();
+
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(self.t(TextKey::ResizeHint))
+                .size(11.0)
+                .color(TEXT_MUTED),
+        );
+
+        ui.add_space(10.0);
+        if ui.button(self.t(TextKey::ResetLayout)).clicked() {
+            self.layout = LayoutConfig::default();
+            self.invalidate_full_canvas();
+            changed = true;
+        }
+
+        if changed {
+            self.save_config();
+        }
+    }
+
+    fn render_pen_tab(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+
+        ui.horizontal(|ui| {
+            ui.label(self.t(TextKey::PressureSource));
+            let mode_txt = self.language.pressure_mode(self.brush.pressure_mode);
+            egui::ComboBox::from_id_salt("settings_pressure_mode")
+                .width(150.0)
+                .selected_text(mode_txt)
+                .show_ui(ui, |ui| {
+                    for mode in PressureMode::ALL {
+                        if ui
+                            .selectable_value(
+                                &mut self.brush.pressure_mode,
+                                mode,
+                                self.language.pressure_mode(mode),
+                            )
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        ui.add_space(6.0);
+        let lbl_targets = self.t(TextKey::PressureTargets);
+        let lbl_size = self.t(TextKey::BrushSize);
+        let lbl_opacity = self.t(TextKey::Opacity);
+        let lbl_hardness = self.t(TextKey::PressureHardness);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{lbl_targets}:"))
+                    .size(12.0)
+                    .color(TEXT_MUTED),
+            );
+            changed |= ui
+                .checkbox(&mut self.brush.pressure_size, lbl_size)
+                .changed();
+            changed |= ui
+                .checkbox(&mut self.brush.pressure_opacity, lbl_opacity)
+                .changed();
+            changed |= ui
+                .checkbox(&mut self.brush.pressure_hardness, lbl_hardness)
+                .changed();
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(self.t(TextKey::PressureCurve))
+                    .size(12.0)
+                    .color(TEXT_PRIMARY),
+            );
+            if ui.small_button(self.t(TextKey::CurveSoft)).clicked() {
+                self.brush.pressure_gamma = 0.65;
+                changed = true;
+            }
+            if ui.small_button(self.t(TextKey::CurveLinear)).clicked() {
+                self.brush.pressure_gamma = 1.0;
+                changed = true;
+            }
+            if ui.small_button(self.t(TextKey::CurveHeavy)).clicked() {
+                self.brush.pressure_gamma = 1.55;
+                changed = true;
+            }
+        });
+
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut self.brush.pressure_gamma, 0.30..=2.50)
+                    .fixed_decimals(2)
+                    .text("Gamma"),
+            )
+            .changed();
+
+        let mut min_size_pct = self.brush.pressure_min_size * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut min_size_pct, 2.0..=100.0)
+                    .fixed_decimals(0)
+                    .suffix("%")
+                    .text(self.t(TextKey::PressureMinSize)),
+            )
+            .changed()
+        {
+            self.brush.pressure_min_size = (min_size_pct / 100.0).clamp(0.02, 1.0);
+            changed = true;
+        }
+
+        let mut min_op_pct = self.brush.pressure_min_opacity * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut min_op_pct, 2.0..=100.0)
+                    .fixed_decimals(0)
+                    .suffix("%")
+                    .text(self.t(TextKey::PressureMinOpacity)),
+            )
+            .changed()
+        {
+            self.brush.pressure_min_opacity = (min_op_pct / 100.0).clamp(0.02, 1.0);
+            changed = true;
+        }
+
+        let mut smooth_pct = self.brush.pressure_smoothing * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut smooth_pct, 0.0..=85.0)
+                    .fixed_decimals(0)
+                    .suffix("%")
+                    .text(self.t(TextKey::PressureSmoothing)),
+            )
+            .changed()
+        {
+            self.brush.pressure_smoothing = (smooth_pct / 100.0).clamp(0.0, 0.85);
+            changed = true;
+        }
+
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(self.t(TextKey::PressureTestPad))
+                .size(11.5)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(4.0);
+
+        ui.horizontal(|ui| {
+            // Sensitivity curve preview box
+            let (curve_rect, _) = ui.allocate_exact_size(Vec2::new(112.0, 112.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect(
+                curve_rect,
+                3.0,
+                BG_PANEL_DARK,
+                Stroke::new(1.0, BORDER_SUBTLE),
+                egui::StrokeKind::Inside,
+            );
+            let inner = curve_rect.shrink(10.0);
+            painter.line_segment(
+                [inner.left_bottom(), inner.right_top()],
+                Stroke::new(1.0, Color32::from_rgb(70, 76, 90)),
+            );
+            let mut pts = Vec::with_capacity(25);
+            for step in 0..=24 {
+                let x = step as f32 / 24.0;
+                let y = self.brush.curved_pressure(x);
+                pts.push(Pos2::new(
+                    inner.left() + x * inner.width(),
+                    inner.bottom() - y * inner.height(),
+                ));
+            }
+            painter.add(egui::Shape::line(pts, Stroke::new(2.0, ACCENT_BLUE)));
+            let (raw_p, out_p) = self.pen_test_pressure;
+            let dot = Pos2::new(
+                inner.left() + raw_p.clamp(0.0, 1.0) * inner.width(),
+                inner.bottom() - out_p.clamp(0.0, 1.0) * inner.height(),
+            );
+            painter.circle_filled(dot, 3.5, Color32::WHITE);
+
+            // Live drawing test pad
+            let pad_w = ui.available_width().max(140.0);
+            let (pad_rect, pad_resp) =
+                ui.allocate_exact_size(Vec2::new(pad_w, 112.0), Sense::click_and_drag());
+            let pad_painter = ui.painter_at(pad_rect);
+            pad_painter.rect(
+                pad_rect,
+                3.0,
+                BG_PANEL_DARK,
+                Stroke::new(
+                    1.0,
+                    if pad_resp.dragged() {
+                        ACCENT_BLUE
+                    } else {
+                        BORDER_SUBTLE
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+
+            if pad_resp.drag_started() {
+                self.pen_test_trail.clear();
+            }
+            if pad_resp.dragged()
+                && let Some(pos) = pad_resp.interact_pointer_pos()
+                && pad_rect.contains(pos)
+            {
+                let touch_force = ui.input(|i| {
+                    i.raw.events.iter().rev().find_map(|ev| match ev {
+                        egui::Event::Touch { force: Some(f), .. } => Some(*f),
+                        _ => None,
+                    })
+                });
+                let speed = pad_resp.drag_delta().length() / ui.input(|i| i.stable_dt).max(0.004);
+                let vel_p = (1.0 - (speed / 2200.0).clamp(0.0, 0.75)).clamp(0.22, 1.0);
+                let raw = match self.brush.pressure_mode {
+                    PressureMode::Off => 1.0,
+                    PressureMode::Pen => touch_force.unwrap_or(1.0),
+                    PressureMode::Velocity => vel_p,
+                    PressureMode::Auto => touch_force.unwrap_or(vel_p),
+                }
+                .clamp(0.02, 1.0);
+                let out = self.brush.curved_pressure(raw);
+                self.pen_test_pressure = (raw, out);
+                let rel = (pos - pad_rect.min) / pad_rect.size().max(Vec2::splat(1.0));
+                self.pen_test_trail.push((Pos2::new(rel.x, rel.y), out));
+                if self.pen_test_trail.len() > 200 {
+                    self.pen_test_trail.remove(0);
+                }
+            }
+
+            for pair in self.pen_test_trail.windows(2) {
+                let (a_rel, _) = pair[0];
+                let (b_rel, p_b) = pair[1];
+                let a = pad_rect.min
+                    + Vec2::new(a_rel.x * pad_rect.width(), a_rel.y * pad_rect.height());
+                let b = pad_rect.min
+                    + Vec2::new(b_rel.x * pad_rect.width(), b_rel.y * pad_rect.height());
+                let min_s = self.brush.pressure_min_size.clamp(0.02, 1.0);
+                let stroke_w = if self.brush.pressure_size {
+                    14.0 * (min_s + (1.0 - min_s) * p_b)
+                } else {
+                    8.0
+                };
+                let alpha = if self.brush.pressure_opacity {
+                    let min_o = self.brush.pressure_min_opacity.clamp(0.02, 1.0);
+                    ((min_o + (1.0 - min_o) * p_b) * 255.0).round() as u8
+                } else {
+                    235
+                };
+                pad_painter.line_segment(
+                    [a, b],
+                    Stroke::new(
+                        stroke_w.max(1.2),
+                        Color32::from_rgba_unmultiplied(110, 200, 245, alpha),
+                    ),
+                );
+            }
+
+            let stats = format!(
+                "{}: {:.0}%  ·  {}: {:.0}%",
+                self.t(TextKey::PressureRaw),
+                self.pen_test_pressure.0 * 100.0,
+                self.t(TextKey::PressureApplied),
+                self.pen_test_pressure.1 * 100.0
+            );
+            let _ = Rect::NOTHING;
+            pad_painter.text(
+                Pos2::new(pad_rect.left() + 6.0, pad_rect.bottom() - 6.0),
+                egui::Align2::LEFT_BOTTOM,
+                stats,
+                egui::FontId::monospace(10.0),
+                TEXT_MUTED,
+            );
+        });
+
+        ui.add_space(8.0);
+        if ui.button(self.t(TextKey::ResetPenDefaults)).clicked() {
+            PenConfig::default().apply_to(&mut self.brush);
+            changed = true;
+        }
+
+        if changed {
+            self.save_config();
+        }
     }
 
     fn render_general_tab(&mut self, ui: &mut egui::Ui) {

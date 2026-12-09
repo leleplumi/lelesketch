@@ -26,7 +26,7 @@ use lelesketch_core::{
     Project, Rgba, SelectionMask, StrokeRecorder, TextKey, decode_image_bytes,
 };
 use settings::SettingsTab;
-use shortcuts::{AppAction, ShortcutMap, UserConfig};
+use shortcuts::{AppAction, LayoutConfig, PenConfig, ShortcutMap, UserConfig};
 use theme::{
     ACCENT_BLUE, BG_CANVAS_SURROUND, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED,
     TEXT_PRIMARY, apply_studio_theme, scrub_bar,
@@ -44,7 +44,7 @@ fn load_app_icon() -> Option<egui::IconData> {
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1360.0, 860.0])
-        .with_min_inner_size([920.0, 620.0])
+        .with_min_inner_size([640.0, 440.0])
         .with_title("lelesketch");
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(Arc::new(icon));
@@ -185,6 +185,7 @@ pub(crate) struct LelesketchApp {
     pub(crate) stroke_p1: Option<Pos2>,
     stabilizer_pos: Option<Pos2>,
     smoothed_pressure: f32,
+    last_stylus_force: Option<f32>,
     last_sample_time: f64,
     last_sample_screen: Option<Pos2>,
     _presence: presence::DiscordPresence,
@@ -212,6 +213,9 @@ pub(crate) struct LelesketchApp {
     base_usage_secs: u64,
     session_start: Instant,
     last_usage_save: Instant,
+    pub(crate) layout: LayoutConfig,
+    pub(crate) pen_test_trail: Vec<(Pos2, f32)>,
+    pub(crate) pen_test_pressure: (f32, f32),
     pub(crate) has_unsaved_changes: bool,
     pub(crate) pending_discard_action: Option<PendingDiscardAction>,
     pub(crate) allow_close: bool,
@@ -226,6 +230,7 @@ impl LelesketchApp {
         color_wheel.set_from_rgba(fg_color);
         let mut brush = BrushSettings::default();
         BrushPreset::InkPen.apply(&mut brush);
+        cfg.pen.apply_to(&mut brush);
         brush.color = fg_color;
 
         let font_bytes = egui::FontDefinitions::default()
@@ -302,6 +307,7 @@ impl LelesketchApp {
             stroke_p1: None,
             stabilizer_pos: None,
             smoothed_pressure: 1.0,
+            last_stylus_force: None,
             last_sample_time: 0.0,
             last_sample_screen: None,
             _presence: presence::DiscordPresence::start(),
@@ -329,6 +335,9 @@ impl LelesketchApp {
             base_usage_secs: cfg.total_usage_secs,
             session_start: Instant::now(),
             last_usage_save: Instant::now(),
+            layout: cfg.layout,
+            pen_test_trail: Vec::new(),
+            pen_test_pressure: (0.7, 0.7),
             has_unsaved_changes: false,
             pending_discard_action: None,
             allow_close: false,
@@ -418,6 +427,8 @@ impl LelesketchApp {
             shortcuts: self.shortcuts.clone(),
             welcome_gift_seen: self.welcome_gift_seen,
             total_usage_secs: self.total_usage_secs(),
+            layout: self.layout.clone(),
+            pen: PenConfig::from_brush(&self.brush),
         };
         cfg.save();
     }
@@ -880,6 +891,7 @@ impl LelesketchApp {
         self.stroke_p0 = None;
         self.stroke_p1 = None;
         self.stabilizer_pos = None;
+        self.last_stylus_force = None;
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1288,7 +1300,9 @@ impl LelesketchApp {
         }
 
         if self.full_rebuild_needed || self.canvas_texture.is_none() {
-            let underlay = self.project.render_underlay(!self.is_playing);
+            let underlay = self
+                .project
+                .render_underlay(!self.is_playing && self.layout.animation_enabled);
             let mut composite = underlay.clone();
             for (offset, layer) in self
                 .project
@@ -1676,23 +1690,44 @@ impl LelesketchApp {
 
                             ui.separator();
                             let p_txt = self.language.pressure_mode(self.brush.pressure_mode);
+                            let mut pen_changed = false;
                             egui::ComboBox::from_id_salt("pressure_mode_combo")
                                 .width(106.0)
                                 .selected_text(p_txt)
                                 .show_ui(ui, |ui| {
                                     for mode in PressureMode::ALL {
-                                        ui.selectable_value(
-                                            &mut self.brush.pressure_mode,
-                                            mode,
-                                            self.language.pressure_mode(mode),
-                                        );
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.brush.pressure_mode,
+                                                mode,
+                                                self.language.pressure_mode(mode),
+                                            )
+                                            .changed()
+                                        {
+                                            pen_changed = true;
+                                        }
                                     }
                                 });
                             if self.brush.pressure_mode != PressureMode::Off {
                                 let p_size_txt = self.t(TextKey::PressureSize);
                                 let p_op_txt = self.t(TextKey::PressureOpacity);
-                                ui.toggle_value(&mut self.brush.pressure_size, p_size_txt);
-                                ui.toggle_value(&mut self.brush.pressure_opacity, p_op_txt);
+                                pen_changed |= ui
+                                    .toggle_value(&mut self.brush.pressure_size, p_size_txt)
+                                    .changed();
+                                pen_changed |= ui
+                                    .toggle_value(&mut self.brush.pressure_opacity, p_op_txt)
+                                    .changed();
+                            }
+                            if ui
+                                .small_button("…")
+                                .on_hover_text(self.t(TextKey::PenTab))
+                                .clicked()
+                            {
+                                self.settings_tab = SettingsTab::Pen;
+                                self.settings_open = true;
+                            }
+                            if pen_changed {
+                                self.save_config();
                             }
                             let pix_label = self.t(TextKey::PixelatedShort);
                             let pix_tip = self.t(TextKey::PixelatedTooltip);
@@ -1785,6 +1820,62 @@ impl LelesketchApp {
                         );
 
                         ui.separator();
+                        let mut layout_changed = false;
+                        let layout_lbl = self.t(TextKey::LayoutMenu);
+                        let anim_lbl = self.t(TextKey::AnimationTools);
+                        let tool_lbl = self.t(TextKey::ShowToolDock);
+                        let right_lbl = self.t(TextKey::ShowRightDock);
+                        let color_lbl = self.t(TextKey::ShowColorPanel);
+                        let layers_lbl = self.t(TextKey::ShowLayersPanel);
+                        let presets_lbl = self.t(TextKey::ShowPresetsPanel);
+                        let status_lbl = self.t(TextKey::ShowStatusBar);
+                        let reset_layout_lbl = self.t(TextKey::ResetLayout);
+                        ui.menu_button(layout_lbl, |ui| {
+                            if ui
+                                .checkbox(&mut self.layout.animation_enabled, anim_lbl)
+                                .changed()
+                            {
+                                if !self.layout.animation_enabled {
+                                    self.is_playing = false;
+                                    self.stop_audio_playback();
+                                }
+                                self.invalidate_full_canvas();
+                                layout_changed = true;
+                            }
+                            ui.separator();
+                            layout_changed |= ui
+                                .checkbox(&mut self.layout.show_tool_dock, tool_lbl)
+                                .changed();
+                            layout_changed |= ui
+                                .checkbox(&mut self.layout.show_right_dock, right_lbl)
+                                .changed();
+                            if self.layout.show_right_dock {
+                                layout_changed |= ui
+                                    .checkbox(&mut self.layout.show_color_panel, color_lbl)
+                                    .changed();
+                                layout_changed |= ui
+                                    .checkbox(&mut self.layout.show_layers_panel, layers_lbl)
+                                    .changed();
+                                layout_changed |= ui
+                                    .checkbox(&mut self.layout.show_presets_panel, presets_lbl)
+                                    .changed();
+                            }
+                            layout_changed |= ui
+                                .checkbox(&mut self.layout.show_status_bar, status_lbl)
+                                .changed();
+                            ui.separator();
+                            if ui.button(reset_layout_lbl).clicked() {
+                                self.layout = LayoutConfig::default();
+                                self.invalidate_full_canvas();
+                                layout_changed = true;
+                                ui.close();
+                            }
+                        });
+                        if layout_changed {
+                            self.save_config();
+                        }
+
+                        ui.separator();
                         let fit_tip = self.t(TextKey::ResetView);
                         if icon_button(ui, IconKind::FitView, 22.0, false, true, fit_tip).clicked()
                         {
@@ -1794,19 +1885,21 @@ impl LelesketchApp {
                             self.full_rebuild_needed = true;
                         }
 
-                        let onion_tip = self.t(TextKey::OnionSkin);
-                        if icon_button(
-                            ui,
-                            IconKind::OnionSkin,
-                            22.0,
-                            self.project.onion_skin.enabled,
-                            true,
-                            onion_tip,
-                        )
-                        .clicked()
-                        {
-                            self.project.onion_skin.enabled = !self.project.onion_skin.enabled;
-                            self.invalidate_full_canvas();
+                        if self.layout.animation_enabled {
+                            let onion_tip = self.t(TextKey::OnionSkin);
+                            if icon_button(
+                                ui,
+                                IconKind::OnionSkin,
+                                22.0,
+                                self.project.onion_skin.enabled,
+                                true,
+                                onion_tip,
+                            )
+                            .clicked()
+                            {
+                                self.project.onion_skin.enabled = !self.project.onion_skin.enabled;
+                                self.invalidate_full_canvas();
+                            }
                         }
 
                         let my_tip = self.t(TextKey::MirrorY);
@@ -1842,9 +1935,14 @@ impl LelesketchApp {
     }
 
     fn render_tool_dock(&mut self, ui: &mut egui::Ui) {
+        if !self.layout.show_tool_dock {
+            return;
+        }
         egui::Panel::left("tool_dock")
+            .resizable(true)
             .default_size(46.0)
-            .resizable(false)
+            .min_size(42.0)
+            .max_size(110.0)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -1945,6 +2043,9 @@ impl LelesketchApp {
     }
 
     fn render_status_bar(&mut self, ui: &mut egui::Ui) {
+        if !self.layout.show_status_bar {
+            return;
+        }
         egui::Panel::bottom("status_bar")
             .default_size(24.0)
             .frame(
@@ -1984,17 +2085,19 @@ impl LelesketchApp {
                         .size(11.0)
                         .color(TEXT_MUTED),
                     );
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} {} / {}",
-                            self.t(TextKey::FrameLabel),
-                            self.project.active_frame + 1,
-                            self.project.frame_count()
-                        ))
-                        .size(11.0)
-                        .color(TEXT_MUTED),
-                    );
+                    if self.layout.animation_enabled {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} {} / {}",
+                                self.t(TextKey::FrameLabel),
+                                self.project.active_frame + 1,
+                                self.project.frame_count()
+                            ))
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                        );
+                    }
                     if let Some(path) = &self.current_project_path
                         && let Some(name) = path.file_name().and_then(|n| n.to_str())
                     {
@@ -2519,11 +2622,13 @@ impl LelesketchApp {
                             self.project.active_frame,
                             &before_buf,
                         ));
+                        let initial_force = samples.iter().find_map(|(_, f)| *f);
+                        self.last_stylus_force = initial_force;
                         self.is_drawing = true;
                         self.stroke_p0 = None;
                         self.stroke_p1 = None;
                         self.stabilizer_pos = None;
-                        self.smoothed_pressure = 0.85;
+                        self.smoothed_pressure = initial_force.unwrap_or(0.85).clamp(0.02, 1.0);
                         self.last_sample_time = now;
                         self.last_sample_screen = None;
                     }
@@ -2531,20 +2636,25 @@ impl LelesketchApp {
 
                 if self.is_drawing {
                     let dt = (now - self.last_sample_time).max(0.004) as f32;
+                    let p_smooth = self.brush.pressure_smoothing.clamp(0.0, 0.85);
                     for (screen_pos, stylus_force) in samples {
+                        if let Some(f) = stylus_force {
+                            self.last_stylus_force = Some(f);
+                        }
+                        let effective_force = stylus_force.or(self.last_stylus_force);
                         // Compute target pressure based on selected PressureMode
                         let target_pressure = match self.brush.pressure_mode {
                             PressureMode::Off => 1.0,
-                            PressureMode::Pen => stylus_force.unwrap_or(1.0),
+                            PressureMode::Pen => effective_force.unwrap_or(1.0),
                             PressureMode::Velocity => {
                                 velocity_pressure(self.last_sample_screen, screen_pos, dt)
                             }
-                            PressureMode::Auto => stylus_force.unwrap_or_else(|| {
+                            PressureMode::Auto => effective_force.unwrap_or_else(|| {
                                 velocity_pressure(self.last_sample_screen, screen_pos, dt)
                             }),
                         };
-                        self.smoothed_pressure =
-                            self.smoothed_pressure * 0.65 + target_pressure.clamp(0.08, 1.0) * 0.35;
+                        self.smoothed_pressure = self.smoothed_pressure * p_smooth
+                            + target_pressure.clamp(0.02, 1.0) * (1.0 - p_smooth);
                         self.last_sample_screen = Some(screen_pos);
                         self.last_sample_time = now;
 

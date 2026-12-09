@@ -2,7 +2,7 @@
 
 A lightweight, responsive 2D raster frame-by-frame animation and sketching desktop application built in **Rust** with `eframe` (`egui` + `wgpu`).
 
-> **v0.1.0** — Core drawing, multi-track timeline, onion skinning, audio timeline & sync, native `.lele` project persistence, and PNG/GIF/WAV/MP4 export.
+> **v0.1.1** — Core drawing, customizable layout & drawing-only mode, pen pressure curve & live test pad, multi-track timeline, onion skinning, audio timeline & sync, native `.lele` project persistence, and PNG/GIF/WAV/MP4 export.
 
 ## Features
 
