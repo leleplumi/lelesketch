@@ -34,6 +34,8 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
                 egui::ScrollArea::vertical()
                     .id_salt("right_dock_scroll")
                     .auto_shrink([false, false])
@@ -789,6 +791,8 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
                 // Header / transport bar
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -964,11 +968,21 @@ impl LelesketchApp {
                         });
                     });
 
+                if self.sound_panel_open {
+                    egui::Panel::bottom("timeline_sound_strip")
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            self.render_sound_controls_strip(ui);
+                        });
+                }
+
                 // Multi-layer dope-sheet timeline + aligned Sound Track grid
+                let grid_avail_h = ui.available_height().max(72.0);
                 egui::Frame::NONE
                     .fill(BG_PANEL_DARK)
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .show(ui, |ui| {
+                        ui.set_min_height(grid_avail_h);
                         let label_col_w = 108.0;
                         let cell_unit_w = 32.0;
                         let ruler_h = 20.0;
@@ -981,14 +995,13 @@ impl LelesketchApp {
                         let grid_w = (label_col_w + display_cols as f32 * cell_unit_w)
                             .max(ui.available_width());
                         let total_h =
-                            ruler_h + sound_row_h + (layer_count as f32 * row_h).max(48.0);
+                            (ruler_h + sound_row_h + (layer_count as f32 * row_h).max(48.0))
+                                .max(grid_avail_h);
 
-                        let grid_max_h = (ui.available_height()
-                            - if self.sound_panel_open { 42.0 } else { 4.0 })
-                        .max(72.0);
                         egui::ScrollArea::both()
                             .id_salt("timeline_grid_scroll")
-                            .max_height(grid_max_h)
+                            .auto_shrink([false, false])
+                            .max_height(grid_avail_h)
                             .show(ui, |ui| {
                                 let (grid_rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(grid_w, total_h),
@@ -1657,10 +1670,6 @@ impl LelesketchApp {
                                 });
                             });
                     });
-
-                if self.sound_panel_open {
-                    self.render_sound_controls_strip(ui);
-                }
             });
         let tl_rect = panel_resp.response.rect;
         self.timeline_panel_rect = Some(tl_rect);

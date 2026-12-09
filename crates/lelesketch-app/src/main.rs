@@ -1950,6 +1950,8 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
                 ui.vertical_centered(|ui| {
                     let tools = [
                         (
