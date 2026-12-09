@@ -412,22 +412,17 @@ pub(crate) fn default_palette() -> Vec<Rgba> {
     ]
 }
 
-fn config_path() -> Option<PathBuf> {
+pub(crate) fn app_data_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     if let Ok(appdata) = std::env::var("APPDATA") {
-        return Some(
-            PathBuf::from(appdata)
-                .join("lelesketch")
-                .join("config.json"),
-        );
+        return Some(PathBuf::from(appdata).join("lelesketch"));
     }
     if let Ok(home) = std::env::var("HOME") {
-        return Some(
-            PathBuf::from(home)
-                .join(".config")
-                .join("lelesketch")
-                .join("config.json"),
-        );
+        return Some(PathBuf::from(home).join(".config").join("lelesketch"));
     }
     None
+}
+
+fn config_path() -> Option<PathBuf> {
+    app_data_dir().map(|dir| dir.join("config.json"))
 }

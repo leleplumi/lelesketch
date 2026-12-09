@@ -4,7 +4,6 @@
 mod audio_player;
 mod color_wheel;
 mod file_ui;
-#[cfg(feature = "gift-edition")]
 mod gift;
 mod icons;
 mod panels;
@@ -209,7 +208,6 @@ pub(crate) struct LelesketchApp {
     pub(crate) updater: updater::AppUpdater,
     pub(crate) pending_opacity_edit: Option<(u64, LayerMetaSnapshot)>,
     welcome_gift_seen: bool,
-    #[cfg(feature = "gift-edition")]
     gift_modal: gift::GiftModalState,
     base_usage_secs: u64,
     session_start: Instant,
@@ -327,7 +325,6 @@ impl LelesketchApp {
             updater: updater::AppUpdater::new(),
             pending_opacity_edit: None,
             welcome_gift_seen: cfg.welcome_gift_seen,
-            #[cfg(feature = "gift-edition")]
             gift_modal: gift::GiftModalState::new(cfg.welcome_gift_seen),
             base_usage_secs: cfg.total_usage_secs,
             session_start: Instant::now(),
@@ -1449,19 +1446,19 @@ impl LelesketchApp {
                     if title_resp.clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(updater::REPO_URL));
                     }
-                    #[cfg(feature = "gift-edition")]
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("♥")
-                                    .size(12.5)
-                                    .color(Color32::from_rgb(225, 118, 156)),
+                    if self.gift_modal.is_available()
+                        && ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("♥")
+                                        .size(12.5)
+                                        .color(Color32::from_rgb(225, 118, 156)),
+                                )
+                                .frame(false),
                             )
-                            .frame(false),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("Reler cartinha")
-                        .clicked()
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Reler cartinha")
+                            .clicked()
                     {
                         self.gift_modal.reopen();
                     }
@@ -2778,11 +2775,7 @@ impl eframe::App for LelesketchApp {
         if self.audio_previewing && !self.audio_player.is_active() {
             self.audio_previewing = false;
         }
-        #[cfg(feature = "gift-edition")]
         let gift_blocking = self.gift_modal.open;
-        #[cfg(not(feature = "gift-edition"))]
-        let gift_blocking = false;
-
         if !gift_blocking && self.pending_discard_action.is_none() {
             self.handle_shortcuts(&ctx);
         }
@@ -2799,7 +2792,6 @@ impl eframe::App for LelesketchApp {
         self.render_new_project_modal(&ctx);
         self.render_export_modal(&ctx);
         self.render_unsaved_changes_modal(&ctx);
-        #[cfg(feature = "gift-edition")]
         if self.gift_modal.render(&ctx) && !self.welcome_gift_seen {
             self.welcome_gift_seen = true;
             self.save_config();

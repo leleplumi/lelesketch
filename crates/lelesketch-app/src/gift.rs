@@ -1,22 +1,74 @@
-//! Private gift-edition welcome letter modal compiled only with `--features gift-edition`.
+//! Welcome letter modal: embedded when compiled with `gift-edition` (persisted to `%APPDATA%/lelesketch/gift`),
+//! and loaded from that local `gift/` directory in subsequent public builds if present.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use lelesketch_core::decode_image_bytes;
 
+use crate::shortcuts::app_data_dir;
 use crate::theme::{BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
 
 const LOCK_DURATION_SECS: f32 = 30.0;
 const ACCENT_ROSE: Color32 = Color32::from_rgb(225, 118, 156);
 const ACCENT_ROSE_BTN: Color32 = Color32::from_rgb(186, 68, 112);
 
-const LETTER_PART_1: &str = include_str!("../gift/letter_part1.txt");
-const LETTER_PART_2: &str = include_str!("../gift/letter_part2.txt");
-const IMG_CECIENOELLE: &[u8] = include_bytes!("../gift/cecienoelle.png");
-const IMG_NOMESJUNTINHOS: &[u8] = include_bytes!("../gift/nomesjuntinhos.png");
+const FILE_PART1: &str = "letter_part1.txt";
+const FILE_PART2: &str = "letter_part2.txt";
+const FILE_IMG1: &str = "cecienoelle.png";
+const FILE_IMG2: &str = "nomesjuntinhos.png";
+
+#[cfg(feature = "gift-edition")]
+const EMBEDDED_PART_1: &str = include_str!("../gift/letter_part1.txt");
+#[cfg(feature = "gift-edition")]
+const EMBEDDED_PART_2: &str = include_str!("../gift/letter_part2.txt");
+#[cfg(feature = "gift-edition")]
+const EMBEDDED_IMG_1: &[u8] = include_bytes!("../gift/cecienoelle.png");
+#[cfg(feature = "gift-edition")]
+const EMBEDDED_IMG_2: &[u8] = include_bytes!("../gift/nomesjuntinhos.png");
+
+#[derive(Debug, Clone)]
+struct GiftPayload {
+    part1: String,
+    part2: String,
+    img1: Vec<u8>,
+    img2: Vec<u8>,
+}
+
+impl GiftPayload {
+    #[cfg(any(feature = "gift-edition", test))]
+    fn save_to_dir(&self, dir: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
+        fs::write(dir.join(FILE_PART1), &self.part1)?;
+        fs::write(dir.join(FILE_PART2), &self.part2)?;
+        fs::write(dir.join(FILE_IMG1), &self.img1)?;
+        fs::write(dir.join(FILE_IMG2), &self.img2)?;
+        Ok(())
+    }
+
+    #[cfg(any(not(feature = "gift-edition"), test))]
+    fn load_from_dir(dir: &Path) -> Option<Self> {
+        let part1 = fs::read_to_string(dir.join(FILE_PART1)).ok()?;
+        let part2 = fs::read_to_string(dir.join(FILE_PART2)).ok()?;
+        let img1 = fs::read(dir.join(FILE_IMG1)).ok()?;
+        let img2 = fs::read(dir.join(FILE_IMG2)).ok()?;
+        Some(Self {
+            part1,
+            part2,
+            img1,
+            img2,
+        })
+    }
+}
+
+fn local_gift_dir() -> Option<PathBuf> {
+    app_data_dir().map(|d| d.join("gift"))
+}
 
 pub(crate) struct GiftModalState {
+    payload: Option<GiftPayload>,
     pub(crate) open: bool,
     started_at: Option<Instant>,
     locked_wait: bool,
@@ -26,47 +78,53 @@ pub(crate) struct GiftModalState {
 
 impl GiftModalState {
     pub(crate) fn new(seen_before: bool) -> Self {
-        if !seen_before {
-            Self {
-                open: true,
-                started_at: Some(Instant::now()),
-                locked_wait: true,
-                tex_cecienoelle: None,
-                tex_nomesjuntinhos: None,
-            }
-        } else {
-            Self {
-                open: false,
-                started_at: None,
-                locked_wait: false,
-                tex_cecienoelle: None,
-                tex_nomesjuntinhos: None,
-            }
+        let payload = resolve_payload();
+        let should_open = payload.is_some() && !seen_before;
+        Self {
+            payload,
+            open: should_open,
+            started_at: should_open.then(Instant::now),
+            locked_wait: should_open,
+            tex_cecienoelle: None,
+            tex_nomesjuntinhos: None,
         }
+    }
+
+    pub(crate) fn is_available(&self) -> bool {
+        self.payload.is_some()
     }
 
     pub(crate) fn reopen(&mut self) {
-        self.open = true;
-        self.locked_wait = false;
-        self.started_at = None;
+        if self.payload.is_some() {
+            self.open = true;
+            self.locked_wait = false;
+            self.started_at = None;
+        }
     }
 
     fn ensure_textures(&mut self, ctx: &egui::Context) {
+        let Some(payload) = &self.payload else {
+            return;
+        };
         if self.tex_cecienoelle.is_none() {
-            self.tex_cecienoelle = load_embedded_texture(ctx, "gift_cecienoelle", IMG_CECIENOELLE);
+            self.tex_cecienoelle = load_embedded_texture(ctx, "gift_cecienoelle", &payload.img1);
         }
         if self.tex_nomesjuntinhos.is_none() {
             self.tex_nomesjuntinhos =
-                load_embedded_texture(ctx, "gift_nomesjuntinhos", IMG_NOMESJUNTINHOS);
+                load_embedded_texture(ctx, "gift_nomesjuntinhos", &payload.img2);
         }
     }
 
     /// Renders the welcome letter modal. Returns `true` when the user confirms and closes it.
     pub(crate) fn render(&mut self, ctx: &egui::Context) -> bool {
-        if !self.open {
+        if !self.open || self.payload.is_none() {
             return false;
         }
         self.ensure_textures(ctx);
+
+        let Some(payload) = &self.payload else {
+            return false;
+        };
 
         let screen_rect = ctx.content_rect();
         let card_w = (screen_rect.width() - 48.0).clamp(320.0, 560.0);
@@ -141,7 +199,7 @@ impl GiftModalState {
                                         }
 
                                         ui.label(
-                                            egui::RichText::new(LETTER_PART_1)
+                                            egui::RichText::new(&payload.part1)
                                                 .size(13.5)
                                                 .color(TEXT_PRIMARY),
                                         );
@@ -153,7 +211,7 @@ impl GiftModalState {
                                         }
 
                                         ui.label(
-                                            egui::RichText::new(LETTER_PART_2)
+                                            egui::RichText::new(&payload.part2)
                                                 .size(13.5)
                                                 .color(TEXT_PRIMARY),
                                         );
@@ -216,6 +274,26 @@ impl GiftModalState {
     }
 }
 
+fn resolve_payload() -> Option<GiftPayload> {
+    #[cfg(feature = "gift-edition")]
+    {
+        let payload = GiftPayload {
+            part1: EMBEDDED_PART_1.to_owned(),
+            part2: EMBEDDED_PART_2.to_owned(),
+            img1: EMBEDDED_IMG_1.to_vec(),
+            img2: EMBEDDED_IMG_2.to_vec(),
+        };
+        if let Some(dir) = local_gift_dir() {
+            let _ = payload.save_to_dir(&dir);
+        }
+        Some(payload)
+    }
+    #[cfg(not(feature = "gift-edition"))]
+    {
+        local_gift_dir().and_then(|dir| GiftPayload::load_from_dir(&dir))
+    }
+}
+
 fn load_embedded_texture(
     ctx: &egui::Context,
     name: &str,
@@ -247,11 +325,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gift_payload_roundtrips_via_local_dir() {
+        let dir = std::env::temp_dir().join(format!("lelesketch_gift_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let original = GiftPayload {
+            part1: "hello part 1".to_owned(),
+            part2: "hello part 2".to_owned(),
+            img1: vec![1, 2, 3],
+            img2: vec![4, 5, 6],
+        };
+        original.save_to_dir(&dir).unwrap();
+        let loaded = GiftPayload::load_from_dir(&dir).expect("loads persisted gift");
+        assert_eq!(loaded.part1, "hello part 1");
+        assert_eq!(loaded.part2, "hello part 2");
+        assert_eq!(loaded.img1, vec![1, 2, 3]);
+        assert_eq!(loaded.img2, vec![4, 5, 6]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "gift-edition")]
+    #[test]
     fn gift_assets_embed_and_decode() {
-        assert!(LETTER_PART_1.starts_with("OOIIII MEU AMOR"));
-        assert!(LETTER_PART_2.contains("@leleplumi, sua namorada <3"));
-        let img1 = decode_image_bytes(IMG_CECIENOELLE).expect("cecienoelle image decodes");
-        let img2 = decode_image_bytes(IMG_NOMESJUNTINHOS).expect("nomesjuntinhos image decodes");
+        assert!(EMBEDDED_PART_1.starts_with("OOIIII MEU AMOR"));
+        assert!(EMBEDDED_PART_2.contains("@leleplumi, sua namorada <3"));
+        let img1 = decode_image_bytes(EMBEDDED_IMG_1).expect("cecienoelle image decodes");
+        let img2 = decode_image_bytes(EMBEDDED_IMG_2).expect("nomesjuntinhos image decodes");
         assert!(img1.width() > 0 && img1.height() > 0);
         assert!(img2.width() > 0 && img2.height() > 0);
     }

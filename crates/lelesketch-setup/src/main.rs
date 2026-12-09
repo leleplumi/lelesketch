@@ -69,6 +69,8 @@ struct SetupApp {
     lang: Lang,
     uninstall_mode: bool,
     install_dir: PathBuf,
+    installed_version: Option<String>,
+    was_update: bool,
     start_menu_shortcut: bool,
     desktop_shortcut: bool,
     associate_lele: bool,
@@ -79,10 +81,14 @@ struct SetupApp {
 
 impl SetupApp {
     fn new(uninstall_mode: bool) -> Self {
+        let install_dir = default_install_dir();
+        let installed_version = query_installed_version(&install_dir);
         Self {
             lang: Lang::detect(),
             uninstall_mode,
-            install_dir: default_install_dir(),
+            install_dir,
+            installed_version,
+            was_update: false,
             start_menu_shortcut: true,
             desktop_shortcut: true,
             associate_lele: true,
@@ -93,7 +99,7 @@ impl SetupApp {
     }
 
     fn is_already_installed(&self) -> bool {
-        self.install_dir.join("lelesketch.exe").exists()
+        self.installed_version.is_some() || self.install_dir.join("lelesketch.exe").exists()
     }
 
     fn ensure_logo(&mut self, ctx: &egui::Context) {
@@ -110,6 +116,7 @@ impl SetupApp {
     }
 
     fn run_install(&mut self) {
+        let updating = self.is_already_installed();
         match perform_install(
             &self.install_dir,
             self.start_menu_shortcut,
@@ -117,6 +124,8 @@ impl SetupApp {
             self.associate_lele,
         ) {
             Ok(()) => {
+                self.was_update = updating;
+                self.installed_version = Some(env!("CARGO_PKG_VERSION").to_owned());
                 self.phase = SetupPhase::Installed;
                 if self.launch_after {
                     let exe = self.install_dir.join("lelesketch.exe");
@@ -225,6 +234,25 @@ impl eframe::App for SetupApp {
                                         .size(11.0)
                                         .color(TEXT_PRIMARY),
                                 );
+                                if !self.uninstall_mode && self.is_already_installed() {
+                                    let ver = self
+                                        .installed_version
+                                        .as_deref()
+                                        .unwrap_or("existing");
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(match self.lang {
+                                            Lang::PtBr => format!(
+                                                "Versão instalada detectada (v{ver}) — seus projetos e configurações serão mantidos."
+                                            ),
+                                            Lang::En => format!(
+                                                "Existing installation detected (v{ver}) — your projects and preferences will be preserved."
+                                            ),
+                                        })
+                                        .size(11.0)
+                                        .color(ACCENT_BLUE),
+                                    );
+                                }
                                 ui.add_space(10.0);
 
                                 if self.uninstall_mode {
@@ -268,23 +296,33 @@ impl eframe::App for SetupApp {
                                 }
                             }
                             SetupPhase::Installed => {
+                                let title_txt = if self.was_update {
+                                    self.lang.tr("Atualização concluída!", "Update complete!")
+                                } else {
+                                    self.lang.tr("Instalação concluída!", "Installation complete!")
+                                };
+                                let desc_txt = if self.was_update {
+                                    self.lang.tr(
+                                        "O lelesketch foi atualizado mantendo todos os seus dados.",
+                                        "lelesketch has been updated with all your data preserved.",
+                                    )
+                                } else {
+                                    self.lang.tr(
+                                        "O lelesketch foi instalado e adicionado ao Menu Iniciar.",
+                                        "lelesketch has been installed and added to your Start Menu.",
+                                    )
+                                };
                                 ui.label(
-                                    egui::RichText::new(self.lang.tr(
-                                        "Instalação concluída!",
-                                        "Installation complete!",
-                                    ))
-                                    .strong()
-                                    .size(14.0)
-                                    .color(Color32::from_rgb(100, 210, 140)),
+                                    egui::RichText::new(title_txt)
+                                        .strong()
+                                        .size(14.0)
+                                        .color(Color32::from_rgb(100, 210, 140)),
                                 );
                                 ui.add_space(6.0);
                                 ui.label(
-                                    egui::RichText::new(self.lang.tr(
-                                        "O lelesketch foi instalado e adicionado ao Menu Iniciar.",
-                                        "lelesketch has been installed and added to your Start Menu.",
-                                    ))
-                                    .size(12.0)
-                                    .color(TEXT_PRIMARY),
+                                    egui::RichText::new(desc_txt)
+                                        .size(12.0)
+                                        .color(TEXT_PRIMARY),
                                 );
                             }
                             SetupPhase::Uninstalled => {
@@ -347,14 +385,17 @@ impl eframe::App for SetupApp {
                                         self.run_uninstall();
                                     }
                                 } else {
+                                    let action_label = if self.is_already_installed() {
+                                        self.lang.tr("Atualizar", "Update")
+                                    } else {
+                                        self.lang.tr("Instalar", "Install")
+                                    };
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                egui::RichText::new(
-                                                    self.lang.tr("Instalar", "Install"),
-                                                )
-                                                .strong()
-                                                .color(Color32::WHITE),
+                                                egui::RichText::new(action_label)
+                                                    .strong()
+                                                    .color(Color32::WHITE),
                                             )
                                             .fill(ACCENT_BLUE)
                                             .min_size(Vec2::new(120.0, 30.0)),
@@ -472,6 +513,63 @@ fn read_payload_exe_bytes() -> Result<Vec<u8>, String> {
     }
 }
 
+fn backup_old_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".old");
+    PathBuf::from(os)
+}
+
+fn write_binary_replacing(target_path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let old_path = backup_old_path(target_path);
+    let _ = fs::remove_file(&old_path);
+    if target_path.exists() {
+        fs::rename(target_path, &old_path)
+            .map_err(|e| format!("Failed replacing {}: {e}", target_path.display()))?;
+    }
+    if let Err(err) = fs::write(target_path, bytes) {
+        if old_path.exists() {
+            let _ = fs::rename(&old_path, target_path);
+        }
+        return Err(format!("Failed writing {}: {err}", target_path.display()));
+    }
+    let _ = fs::remove_file(&old_path);
+    Ok(())
+}
+
+fn copy_binary_replacing(src_path: &Path, target_path: &Path) {
+    let old_path = backup_old_path(target_path);
+    let _ = fs::remove_file(&old_path);
+    if target_path.exists() && fs::rename(target_path, &old_path).is_err() {
+        return;
+    }
+    if fs::copy(src_path, target_path).is_err() && old_path.exists() {
+        let _ = fs::rename(&old_path, target_path);
+        return;
+    }
+    let _ = fs::remove_file(&old_path);
+}
+
+fn query_installed_version(install_dir: &Path) -> Option<String> {
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\lelesketch";
+    if let Ok(out) =
+        run_hidden(Command::new("reg.exe").args(["query", key, "/v", "DisplayVersion"]))
+        && out.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            if line.contains("DisplayVersion")
+                && let Some(val) = line.split_whitespace().last()
+            {
+                return Some(val.to_owned());
+            }
+        }
+    }
+    install_dir
+        .join("lelesketch.exe")
+        .exists()
+        .then(|| env!("CARGO_PKG_VERSION").to_owned())
+}
+
 fn perform_install(
     install_dir: &Path,
     create_start_menu: bool,
@@ -487,14 +585,13 @@ fn perform_install(
     })?;
 
     let target_exe = install_dir.join("lelesketch.exe");
-    fs::write(&target_exe, exe_bytes)
-        .map_err(|e| format!("Failed writing {}: {e}", target_exe.display()))?;
+    write_binary_replacing(&target_exe, &exe_bytes)?;
 
     let uninstaller_exe = install_dir.join("uninstall.exe");
     if let Ok(self_exe) = std::env::current_exe()
         && self_exe != uninstaller_exe
     {
-        let _ = fs::copy(&self_exe, &uninstaller_exe);
+        copy_binary_replacing(&self_exe, &uninstaller_exe);
     }
 
     if create_start_menu && let Some(lnk) = start_menu_shortcut_path() {
@@ -522,6 +619,7 @@ fn perform_uninstall(install_dir: &Path) -> Result<(), String> {
 
     let _ = fs::remove_file(install_dir.join("lelesketch.exe"));
     let _ = fs::remove_file(install_dir.join("lelesketch.exe.old"));
+    let _ = fs::remove_file(install_dir.join("uninstall.exe.old"));
 
     for key in [
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\lelesketch",
@@ -688,4 +786,27 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |_cc| Ok(Box::new(SetupApp::new(uninstall_mode)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_binary_replacing_overwrites_existing_cleanly() {
+        let dir =
+            std::env::temp_dir().join(format!("lelesketch_setup_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("lelesketch.exe");
+
+        write_binary_replacing(&target, b"old-v1").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"old-v1");
+
+        write_binary_replacing(&target, b"new-v2").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new-v2");
+        assert!(!backup_old_path(&target).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
