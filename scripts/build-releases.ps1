@@ -11,9 +11,6 @@ Push-Location $RootDir
 try {
     $CargoTargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RootDir "target" }
     $DistDir = Join-Path $RootDir "dist"
-    if (Test-Path $DistDir) {
-        Remove-Item -Recurse -Force $DistDir
-    }
     New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
     $Prefix = if ($GiftEdition) { "lelesketch-gift" } else { "lelesketch" }
@@ -32,7 +29,11 @@ try {
     }
 
     $WinExeDist = Join-Path $DistDir "$Prefix-windows-x86_64.exe"
-    Copy-Item $WinExeSrc $WinExeDist -Force
+    try {
+        Copy-Item $WinExeSrc $WinExeDist -Force
+    } catch {
+        Write-Warning "Could not overwrite locked $WinExeDist (close the running app to update the standalone exe)."
+    }
 
     # Portable ZIP (with lelesketch.exe inside)
     $WinZipStage = Join-Path $DistDir "_win_stage"
