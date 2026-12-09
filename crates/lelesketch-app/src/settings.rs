@@ -504,7 +504,7 @@ impl LelesketchApp {
                     })
                 });
                 let speed = pad_resp.drag_delta().length() / ui.input(|i| i.stable_dt).max(0.004);
-                let vel_p = (1.0 - (speed / 2200.0).clamp(0.0, 0.75)).clamp(0.22, 1.0);
+                let vel_p = (1.0 - (speed / 1800.0).clamp(0.0, 0.78)).clamp(0.20, 1.0);
                 let raw = match self.brush.pressure_mode {
                     PressureMode::Off => 1.0,
                     PressureMode::Pen => touch_force.unwrap_or(1.0),

@@ -5,6 +5,14 @@ All notable changes to **lelesketch** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.1.2] - 2026-12-09
+
+### Fixed
+- **Panel Resize Stability & Persistence**:
+  - Replaced `egui::Panel::resizable(true)` + `ui.set_min_*` feedback sizing on `timeline_dock`, `right_dock`, and `tool_dock` with explicit `exact_size(...)` edge-drag resize handles persisted in `LayoutConfig` (`timeline_height`, `right_dock_width`, `tool_dock_width`), eliminating both timeline self-growth and snap-back/black-gap artifacts.
+- **Velocity Pressure Responsiveness (Ink Pen)**:
+  - Fixed multi-sample per-frame `dt` division and coalesced zero-distance pointer event velocity drops in `handle_canvas_tool_input`, restoring crisp velocity taper on `BrushPreset::InkPen` and mouse strokes.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added

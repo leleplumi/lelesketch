@@ -1938,109 +1938,145 @@ impl LelesketchApp {
         if !self.layout.show_tool_dock {
             return;
         }
+        let dock_w = self.layout.tool_dock_width.clamp(42.0, 110.0);
         egui::Panel::left("tool_dock")
-            .resizable(true)
-            .default_size(46.0)
-            .min_size(42.0)
-            .max_size(110.0)
+            .resizable(false)
+            .exact_size(dock_w)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
-                    .inner_margin(egui::Margin::symmetric(5, 8))
+                    .inner_margin(egui::Margin::same(0))
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.set_min_height(ui.available_height());
-                ui.vertical_centered(|ui| {
-                    let tools = [
-                        (
-                            ActiveTool::MoveTransform,
-                            IconKind::Move,
-                            TextKey::MoveTransform,
-                            "V / Ctrl+T",
-                        ),
-                        (
-                            ActiveTool::RectSelect,
-                            IconKind::RectSelect,
-                            TextKey::RectSelect,
-                            "M",
-                        ),
-                        (
-                            ActiveTool::LassoSelect,
-                            IconKind::Lasso,
-                            TextKey::LassoSelect,
-                            "Q",
-                        ),
-                        (ActiveTool::Brush, IconKind::Brush, TextKey::Brush, "B"),
-                        (ActiveTool::Eraser, IconKind::Eraser, TextKey::Eraser, "E"),
-                        (
-                            ActiveTool::Bucket,
-                            IconKind::Bucket,
-                            TextKey::Bucket,
-                            "F / G",
-                        ),
-                        (ActiveTool::Ruler, IconKind::Ruler, TextKey::Ruler, "L"),
-                        (ActiveTool::Text, IconKind::Text, TextKey::TextTool, "T"),
-                        (
-                            ActiveTool::Eyedropper,
-                            IconKind::Eyedropper,
-                            TextKey::Eyedropper,
-                            "I / Alt",
-                        ),
-                    ];
-                    for (idx, (tool, icon, label_key, key_hint)) in tools.iter().enumerate() {
-                        if idx == 3 {
-                            ui.separator();
+                egui::Panel::right("tool_dock_resize_grip")
+                    .resizable(false)
+                    .exact_size(4.0)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let (grip_rect, grip_resp) = ui.allocate_exact_size(
+                            Vec2::new(4.0, ui.available_height().max(24.0)),
+                            Sense::drag(),
+                        );
+                        let line_col = if grip_resp.hovered() || grip_resp.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                            ACCENT_BLUE
+                        } else {
+                            BORDER_SUBTLE
+                        };
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(grip_rect.center().x, grip_rect.top()),
+                                Pos2::new(grip_rect.center().x, grip_rect.bottom()),
+                            ],
+                            Stroke::new(1.0, line_col),
+                        );
+                        if grip_resp.dragged() {
+                            self.layout.tool_dock_width = (self.layout.tool_dock_width
+                                + grip_resp.drag_delta().x)
+                                .clamp(42.0, 110.0);
                         }
-                        let tip = format!("{} ({key_hint})", self.t(*label_key));
-                        if icon_button(ui, *icon, 32.0, self.tool == *tool, true, &tip).clicked() {
-                            self.select_tool(*tool);
-                        }
-                        ui.add_space(2.0);
-                    }
-
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                        ui.add_space(4.0);
-                        let swap_tip = format!("{} (X)", self.t(TextKey::SwapColors));
-                        let (swatch_rect, swatch_resp) =
-                            ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                        let bg_rect = Rect::from_min_size(
-                            swatch_rect.min + Vec2::new(12.0, 12.0),
-                            Vec2::splat(20.0),
-                        );
-                        let fg_rect = Rect::from_min_size(swatch_rect.min, Vec2::splat(22.0));
-                        let bg_c = Color32::from_rgba_unmultiplied(
-                            self.bg_color.r,
-                            self.bg_color.g,
-                            self.bg_color.b,
-                            255,
-                        );
-                        let fg_c = Color32::from_rgba_unmultiplied(
-                            self.fg_color.r,
-                            self.fg_color.g,
-                            self.fg_color.b,
-                            255,
-                        );
-                        ui.painter().rect(
-                            bg_rect,
-                            2.0,
-                            bg_c,
-                            Stroke::new(1.0, BORDER_SUBTLE),
-                            egui::StrokeKind::Outside,
-                        );
-                        ui.painter().rect(
-                            fg_rect,
-                            2.0,
-                            fg_c,
-                            Stroke::new(1.3, Color32::WHITE),
-                            egui::StrokeKind::Outside,
-                        );
-                        if swatch_resp.on_hover_text(swap_tip).clicked() {
-                            self.swap_fg_bg();
+                        if grip_resp.drag_stopped() {
+                            self.save_config();
                         }
                     });
-                });
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(3, 8))
+                    .show(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            let tools = [
+                                (
+                                    ActiveTool::MoveTransform,
+                                    IconKind::Move,
+                                    TextKey::MoveTransform,
+                                    "V / Ctrl+T",
+                                ),
+                                (
+                                    ActiveTool::RectSelect,
+                                    IconKind::RectSelect,
+                                    TextKey::RectSelect,
+                                    "M",
+                                ),
+                                (
+                                    ActiveTool::LassoSelect,
+                                    IconKind::Lasso,
+                                    TextKey::LassoSelect,
+                                    "Q",
+                                ),
+                                (ActiveTool::Brush, IconKind::Brush, TextKey::Brush, "B"),
+                                (ActiveTool::Eraser, IconKind::Eraser, TextKey::Eraser, "E"),
+                                (
+                                    ActiveTool::Bucket,
+                                    IconKind::Bucket,
+                                    TextKey::Bucket,
+                                    "F / G",
+                                ),
+                                (ActiveTool::Ruler, IconKind::Ruler, TextKey::Ruler, "L"),
+                                (ActiveTool::Text, IconKind::Text, TextKey::TextTool, "T"),
+                                (
+                                    ActiveTool::Eyedropper,
+                                    IconKind::Eyedropper,
+                                    TextKey::Eyedropper,
+                                    "I / Alt",
+                                ),
+                            ];
+                            for (idx, (tool, icon, label_key, key_hint)) in tools.iter().enumerate()
+                            {
+                                if idx == 3 {
+                                    ui.separator();
+                                }
+                                let tip = format!("{} ({key_hint})", self.t(*label_key));
+                                if icon_button(ui, *icon, 32.0, self.tool == *tool, true, &tip)
+                                    .clicked()
+                                {
+                                    self.select_tool(*tool);
+                                }
+                                ui.add_space(2.0);
+                            }
+
+                            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                                ui.add_space(4.0);
+                                let swap_tip = format!("{} (X)", self.t(TextKey::SwapColors));
+                                let (swatch_rect, swatch_resp) =
+                                    ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                                let bg_rect = Rect::from_min_size(
+                                    swatch_rect.min + Vec2::new(12.0, 12.0),
+                                    Vec2::splat(20.0),
+                                );
+                                let fg_rect =
+                                    Rect::from_min_size(swatch_rect.min, Vec2::splat(22.0));
+                                let bg_c = Color32::from_rgba_unmultiplied(
+                                    self.bg_color.r,
+                                    self.bg_color.g,
+                                    self.bg_color.b,
+                                    255,
+                                );
+                                let fg_c = Color32::from_rgba_unmultiplied(
+                                    self.fg_color.r,
+                                    self.fg_color.g,
+                                    self.fg_color.b,
+                                    255,
+                                );
+                                ui.painter().rect(
+                                    bg_rect,
+                                    2.0,
+                                    bg_c,
+                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                    egui::StrokeKind::Outside,
+                                );
+                                ui.painter().rect(
+                                    fg_rect,
+                                    2.0,
+                                    fg_c,
+                                    Stroke::new(1.3, Color32::WHITE),
+                                    egui::StrokeKind::Outside,
+                                );
+                                if swatch_resp.on_hover_text(swap_tip).clicked() {
+                                    self.swap_fg_bg();
+                                }
+                            });
+                        });
+                    });
             });
     }
 
@@ -2639,21 +2675,42 @@ impl LelesketchApp {
                 if self.is_drawing {
                     let dt = (now - self.last_sample_time).max(0.004) as f32;
                     let p_smooth = self.brush.pressure_smoothing.clamp(0.0, 0.85);
+                    let mut moving_count = 0usize;
+                    let mut prev_pos = self.last_sample_screen;
+                    for &(sp, _) in &samples {
+                        if let Some(p0) = prev_pos
+                            && p0.distance(sp) >= 0.35
+                        {
+                            moving_count += 1;
+                        }
+                        prev_pos = Some(sp);
+                    }
+                    let move_dt = if moving_count > 0 {
+                        (dt / moving_count as f32).max(0.002)
+                    } else {
+                        dt
+                    };
+
                     for (screen_pos, stylus_force) in samples {
                         if let Some(f) = stylus_force {
                             self.last_stylus_force = Some(f);
                         }
                         let effective_force = stylus_force.or(self.last_stylus_force);
+                        let moved = self
+                            .last_sample_screen
+                            .is_none_or(|p0| p0.distance(screen_pos) >= 0.35);
+                        let vel_target = if !moved && moving_count > 0 {
+                            // Duplicate coalesced pointer event inside the same frame: hold pressure
+                            self.smoothed_pressure
+                        } else {
+                            velocity_pressure(self.last_sample_screen, screen_pos, move_dt)
+                        };
                         // Compute target pressure based on selected PressureMode
                         let target_pressure = match self.brush.pressure_mode {
                             PressureMode::Off => 1.0,
                             PressureMode::Pen => effective_force.unwrap_or(1.0),
-                            PressureMode::Velocity => {
-                                velocity_pressure(self.last_sample_screen, screen_pos, dt)
-                            }
-                            PressureMode::Auto => effective_force.unwrap_or_else(|| {
-                                velocity_pressure(self.last_sample_screen, screen_pos, dt)
-                            }),
+                            PressureMode::Velocity => vel_target,
+                            PressureMode::Auto => effective_force.unwrap_or(vel_target),
                         };
                         self.smoothed_pressure = self.smoothed_pressure * p_smooth
                             + target_pressure.clamp(0.02, 1.0) * (1.0 - p_smooth);
@@ -2828,9 +2885,9 @@ fn velocity_pressure(prev: Option<Pos2>, cur: Pos2, dt: f32) -> f32 {
     let Some(p0) = prev else {
         return 0.85;
     };
-    let speed = p0.distance(cur) / dt.max(0.004);
-    // Slow strokes -> near 1.0, fast strokes taper smoothly down toward 0.25
-    (1.0 - (speed / 2200.0).clamp(0.0, 0.75)).clamp(0.22, 1.0)
+    let speed = p0.distance(cur) / dt.max(0.002);
+    // Slow strokes -> near 1.0, fast strokes taper smoothly down toward 0.20
+    (1.0 - (speed / 1800.0).clamp(0.0, 0.80)).clamp(0.20, 1.0)
 }
 
 fn paint_marching_ants(
@@ -2913,5 +2970,29 @@ impl eframe::App for LelesketchApp {
         if self.pending_dirty.is_some() || self.xform_dirty {
             self.sync_texture(&ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn velocity_pressure_tapers_fast_strokes_and_widens_slow_strokes() {
+        let p_initial = velocity_pressure(None, Pos2::new(100.0, 100.0), 0.016);
+        let p_slow = velocity_pressure(
+            Some(Pos2::new(100.0, 100.0)),
+            Pos2::new(101.0, 100.0),
+            0.016,
+        );
+        let p_fast = velocity_pressure(
+            Some(Pos2::new(100.0, 100.0)),
+            Pos2::new(136.0, 100.0),
+            0.016,
+        );
+        assert!((p_initial - 0.85).abs() < 0.01);
+        assert!(p_slow > 0.90);
+        assert!(p_fast <= 0.25);
+        assert!(p_fast < p_slow);
     }
 }

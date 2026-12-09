@@ -22,11 +22,10 @@ impl LelesketchApp {
             self.layers_panel_rect = None;
             return;
         }
+        let dock_w = self.layout.right_dock_width.clamp(196.0, 520.0);
         egui::Panel::right("right_dock")
-            .resizable(true)
-            .default_size(274.0)
-            .min_size(196.0)
-            .max_size(520.0)
+            .resizable(false)
+            .exact_size(dock_w)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -34,8 +33,39 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.set_min_height(ui.available_height());
+                egui::Panel::left("right_dock_resize_grip")
+                    .resizable(false)
+                    .exact_size(5.0)
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let (grip_rect, grip_resp) = ui.allocate_exact_size(
+                            Vec2::new(5.0, ui.available_height().max(24.0)),
+                            Sense::drag(),
+                        );
+                        let line_col = if grip_resp.hovered() || grip_resp.dragged() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                            ACCENT_BLUE
+                        } else {
+                            BORDER_SUBTLE
+                        };
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(grip_rect.center().x, grip_rect.top()),
+                                Pos2::new(grip_rect.center().x, grip_rect.bottom()),
+                            ],
+                            Stroke::new(1.0, line_col),
+                        );
+                        if grip_resp.dragged() {
+                            let max_w =
+                                (ui.ctx().content_rect().width() * 0.45).clamp(240.0, 520.0);
+                            self.layout.right_dock_width = (self.layout.right_dock_width
+                                - grip_resp.drag_delta().x)
+                                .clamp(196.0, max_w);
+                        }
+                        if grip_resp.drag_stopped() {
+                            self.save_config();
+                        }
+                    });
                 egui::ScrollArea::vertical()
                     .id_salt("right_dock_scroll")
                     .auto_shrink([false, false])
@@ -779,11 +809,11 @@ impl LelesketchApp {
             }
             return;
         }
+        let max_tl = (ui.ctx().content_rect().height() * 0.65).clamp(180.0, 480.0);
+        let tl_h = self.layout.timeline_height.clamp(104.0, max_tl);
         let panel_resp = egui::Panel::bottom("timeline_dock")
-            .resizable(true)
-            .default_size(154.0)
-            .min_size(104.0)
-            .max_size(440.0)
+            .resizable(false)
+            .exact_size(tl_h)
             .frame(
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -791,8 +821,33 @@ impl LelesketchApp {
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
             )
             .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.set_min_height(ui.available_height());
+                // Explicit top resize handle (avoids egui resizable Panel feedback loop)
+                let (grip_rect, grip_resp) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width().max(40.0), 5.0),
+                    Sense::drag(),
+                );
+                let grip_col = if grip_resp.hovered() || grip_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                    ACCENT_BLUE
+                } else {
+                    BORDER_SUBTLE
+                };
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(grip_rect.left(), grip_rect.center().y),
+                        Pos2::new(grip_rect.right(), grip_rect.center().y),
+                    ],
+                    Stroke::new(1.0, grip_col),
+                );
+                if grip_resp.dragged() {
+                    self.layout.timeline_height = (self.layout.timeline_height
+                        - grip_resp.drag_delta().y)
+                        .clamp(104.0, max_tl);
+                }
+                if grip_resp.drag_stopped() {
+                    self.save_config();
+                }
+
                 // Header / transport bar
                 egui::Frame::NONE
                     .fill(BG_PANEL)
@@ -977,12 +1032,11 @@ impl LelesketchApp {
                 }
 
                 // Multi-layer dope-sheet timeline + aligned Sound Track grid
-                let grid_avail_h = ui.available_height().max(72.0);
                 egui::Frame::NONE
                     .fill(BG_PANEL_DARK)
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .show(ui, |ui| {
-                        ui.set_min_height(grid_avail_h);
+                        let grid_avail_h = ui.available_height().max(48.0);
                         let label_col_w = 108.0;
                         let cell_unit_w = 32.0;
                         let ruler_h = 20.0;

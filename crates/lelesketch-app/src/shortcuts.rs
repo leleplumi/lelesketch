@@ -305,6 +305,9 @@ pub(crate) struct LayoutConfig {
     pub(crate) show_presets_panel: bool,
     pub(crate) show_status_bar: bool,
     pub(crate) layers_list_height: f32,
+    pub(crate) timeline_height: f32,
+    pub(crate) right_dock_width: f32,
+    pub(crate) tool_dock_width: f32,
 }
 
 impl Default for LayoutConfig {
@@ -318,6 +321,9 @@ impl Default for LayoutConfig {
             show_presets_panel: true,
             show_status_bar: true,
             layers_list_height: 150.0,
+            timeline_height: 154.0,
+            right_dock_width: 274.0,
+            tool_dock_width: 46.0,
         }
     }
 }
@@ -519,6 +525,9 @@ mod tests {
         cfg.layout.animation_enabled = false;
         cfg.layout.show_presets_panel = false;
         cfg.layout.layers_list_height = 220.0;
+        cfg.layout.timeline_height = 240.0;
+        cfg.layout.right_dock_width = 320.0;
+        cfg.layout.tool_dock_width = 58.0;
         cfg.pen.pressure_gamma = 1.4;
         cfg.pen.pressure_hardness = true;
 
@@ -527,6 +536,9 @@ mod tests {
         assert!(!parsed.layout.animation_enabled);
         assert!(!parsed.layout.show_presets_panel);
         assert!((parsed.layout.layers_list_height - 220.0).abs() < 0.01);
+        assert!((parsed.layout.timeline_height - 240.0).abs() < 0.01);
+        assert!((parsed.layout.right_dock_width - 320.0).abs() < 0.01);
+        assert!((parsed.layout.tool_dock_width - 58.0).abs() < 0.01);
         assert!((parsed.pen.pressure_gamma - 1.4).abs() < 0.01);
         assert!(parsed.pen.pressure_hardness);
     }
