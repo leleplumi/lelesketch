@@ -23,7 +23,7 @@ use icons::{IconKind, icon_button};
 use lelesketch_core::{
     BrushMode, BrushPreset, BrushSettings, CanvasBuffer, DirtyRect, FloatingTransform,
     HistoryEntry, HistoryStack, Language, LayerMetaSnapshot, LayerTrack, PixelDelta, PressureMode,
-    Project, Rgba, SelectionMask, StrokeRecorder, TextKey, decode_image_bytes,
+    Project, Rgba, SelectionMask, StrokeRecorder, TextKey, decode_icon_rgba,
 };
 use settings::SettingsTab;
 use shortcuts::{AppAction, LayoutConfig, PenConfig, ShortcutMap, UserConfig};
@@ -33,11 +33,12 @@ use theme::{
 };
 
 fn load_app_icon() -> Option<egui::IconData> {
-    let buf = decode_image_bytes(include_bytes!("../assets/icon.png")).ok()?;
+    // Keep X11 _NET_WM_ICON well under Xorg's 256 KB baseline request limit (128x128x4 = 64 KB).
+    let (rgba, width, height) = decode_icon_rgba(include_bytes!("../assets/icon.png"), 128).ok()?;
     Some(egui::IconData {
-        rgba: buf.as_bytes().to_vec(),
-        width: buf.width(),
-        height: buf.height(),
+        rgba,
+        width,
+        height,
     })
 }
 
@@ -2994,5 +2995,13 @@ mod tests {
         assert!(p_slow > 0.90);
         assert!(p_fast <= 0.25);
         assert!(p_fast < p_slow);
+    }
+
+    #[test]
+    fn app_icon_fits_within_x11_request_limit() {
+        let icon = load_app_icon().expect("embedded app icon decodes");
+        assert!(icon.width <= 128);
+        assert!(icon.height <= 128);
+        assert!(icon.rgba.len() <= 128 * 128 * 4);
     }
 }

@@ -5,6 +5,12 @@ All notable changes to **lelesketch** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [0.1.3] - 2026-12-14
+
+### Fixed
+- **Linux X11 Startup Crash (`MaximumRequestLengthExceeded`)**:
+  - Downscaled the embedded window icon in [`load_app_icon`](crates/lelesketch-app/src/main.rs) via `lelesketch_core::decode_icon_rgba(..., 128)` so X11 `_NET_WM_ICON` stays at 64 KB (`128×128×4`), preventing Xorg/X11 startup failures on Linux Mint and other X11 desktops caused by sending the full `3840×3840` RGBA buffer (~59 MB).
+
 ## [0.1.2] - 2026-12-09
 
 ### Fixed

@@ -99,6 +99,24 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<CanvasBuffer, String> {
         .ok_or_else(|| "Invalid decoded image buffer dimensions".to_owned())
 }
 
+/// Decodes image bytes into RGBA8, proportionally downscaling if either dimension exceeds `max_dim`.
+pub fn decode_icon_rgba(bytes: &[u8], max_dim: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("Failed to decode icon image: {e}"))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    let limit = max_dim.max(1);
+    if w <= limit && h <= limit {
+        return Ok((img.into_raw(), w, h));
+    }
+    let scale = (limit as f32 / w.max(h) as f32).min(1.0);
+    let nw = ((w as f32 * scale).round() as u32).max(1);
+    let nh = ((h as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(&img, nw, nh, FilterType::Lanczos3);
+    let (rw, rh) = resized.dimensions();
+    Ok((resized.into_raw(), rw, rh))
+}
+
 /// Serializes `project` to a compact gzip-framed `.lele` byte vector.
 pub fn save_project_to_bytes(project: &Project) -> Result<Vec<u8>, String> {
     let layers_meta: Vec<LayerMeta> = project
