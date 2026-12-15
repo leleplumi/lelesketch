@@ -12,7 +12,7 @@ use lelesketch_core::{
 
 use crate::LelesketchApp;
 use crate::audio_player::decode_audio_file;
-use crate::theme::{ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ExportFormat {
@@ -336,8 +336,8 @@ impl LelesketchApp {
             .default_size(Vec2::new(372.0, 260.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .corner_radius(CornerRadius::same(3))
                     .inner_margin(egui::Margin::same(14)),
             )
@@ -346,7 +346,7 @@ impl LelesketchApp {
                 ui.label(
                     egui::RichText::new(lbl_presets)
                         .size(11.0)
-                        .color(TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(3.0);
 
@@ -370,7 +370,11 @@ impl LelesketchApp {
 
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(lbl_width).size(11.5).color(TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(lbl_width)
+                            .size(11.5)
+                            .color(theme::text_muted()),
+                    );
                     let mut w_val = self.new_project_draft.width;
                     if ui
                         .add(
@@ -383,9 +387,13 @@ impl LelesketchApp {
                         self.new_project_draft.set_width(w_val);
                     }
 
-                    ui.label(egui::RichText::new("×").color(TEXT_MUTED));
+                    ui.label(egui::RichText::new("×").color(theme::text_muted()));
 
-                    ui.label(egui::RichText::new(lbl_height).size(11.5).color(TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(lbl_height)
+                            .size(11.5)
+                            .color(theme::text_muted()),
+                    );
                     let mut h_val = self.new_project_draft.height;
                     if ui
                         .add(
@@ -444,14 +452,18 @@ impl LelesketchApp {
                             egui::RichText::new(ratio_str)
                                 .monospace()
                                 .size(11.0)
-                                .color(ACCENT_BLUE),
+                                .color(theme::accent()),
                         );
                     });
                 });
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(lbl_fps).size(11.5).color(TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(lbl_fps)
+                            .size(11.5)
+                            .color(theme::text_muted()),
+                    );
                     ui.add(egui::DragValue::new(&mut self.new_project_draft.fps).range(1.0..=60.0));
                     for fps_opt in [12.0_f32, 24.0, 30.0, 60.0] {
                         let sel = (self.new_project_draft.fps - fps_opt).abs() < 0.1;
@@ -463,7 +475,11 @@ impl LelesketchApp {
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(lbl_bg).size(11.5).color(TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(lbl_bg)
+                            .size(11.5)
+                            .color(theme::text_muted()),
+                    );
                     ui.radio_value(
                         &mut self.new_project_draft.bg_mode,
                         NewProjectBg::White,
@@ -559,19 +575,23 @@ impl LelesketchApp {
             .default_size(Vec2::new(380.0, 120.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new(body).size(12.5).color(TEXT_PRIMARY));
+                ui.label(
+                    egui::RichText::new(body)
+                        .size(12.5)
+                        .color(theme::text_primary()),
+                );
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
                             egui::Button::new(lbl_restore)
-                                .fill(ACCENT_BLUE)
+                                .fill(theme::accent())
                                 .min_size(Vec2::new(0.0, 26.0)),
                         )
                         .clicked()
@@ -626,19 +646,23 @@ impl LelesketchApp {
             .default_size(Vec2::new(360.0, 120.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new(body).size(12.5).color(TEXT_PRIMARY));
+                ui.label(
+                    egui::RichText::new(body)
+                        .size(12.5)
+                        .color(theme::text_primary()),
+                );
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
                             egui::Button::new(lbl_save)
-                                .fill(ACCENT_BLUE)
+                                .fill(theme::accent())
                                 .min_size(Vec2::new(0.0, 26.0)),
                         )
                         .clicked()
@@ -695,8 +719,8 @@ impl LelesketchApp {
             .default_size(Vec2::new(380.0, 300.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .corner_radius(CornerRadius::same(3))
                     .inner_margin(egui::Margin::same(12)),
             )
@@ -704,11 +728,11 @@ impl LelesketchApp {
                 ui.label(
                     egui::RichText::new(self.t(TextKey::ExportFormat))
                         .size(11.0)
-                        .color(TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 egui::Frame::NONE
-                    .fill(BG_PANEL_DARK)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel_dark())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         for fmt in ExportFormat::ALL {
@@ -740,7 +764,7 @@ impl LelesketchApp {
                             ))
                             .monospace()
                             .size(11.0)
-                            .color(TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                         );
                     });
 

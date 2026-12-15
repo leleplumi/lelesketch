@@ -3,9 +3,7 @@
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Sense, Stroke, Vec2};
 use lelesketch_core::{BrushPreset, Rgba, TextKey, TextStamp};
 
-use crate::theme::{
-    ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, scrub_bar,
-};
+use crate::theme::{self, scrub_bar};
 use crate::{ActiveTool, LelesketchApp, ViewportTransform};
 
 impl LelesketchApp {
@@ -31,8 +29,8 @@ impl LelesketchApp {
             .fixed_pos(Pos2::new(clamped_x, clamped_y))
             .show(ctx, |ui| {
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::accent()))
                     .corner_radius(CornerRadius::same(3))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -42,7 +40,7 @@ impl LelesketchApp {
                                 egui::RichText::new(self.t(TextKey::QuickPalette))
                                     .strong()
                                     .size(11.5)
-                                    .color(TEXT_PRIMARY),
+                                    .color(theme::text_primary()),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -79,9 +77,9 @@ impl LelesketchApp {
                                     Stroke::new(
                                         1.0,
                                         if c == self.fg_color {
-                                            ACCENT_BLUE
+                                            theme::accent()
                                         } else {
-                                            BORDER_SUBTLE
+                                            theme::border_subtle()
                                         },
                                     ),
                                     egui::StrokeKind::Inside,
@@ -96,8 +94,8 @@ impl LelesketchApp {
                             ui.painter().rect(
                                 add_r,
                                 2.0,
-                                BG_PANEL_DARK,
-                                Stroke::new(1.0, BORDER_SUBTLE),
+                                theme::bg_panel_dark(),
+                                Stroke::new(1.0, theme::border_subtle()),
                                 egui::StrokeKind::Inside,
                             );
                             ui.painter().text(
@@ -105,7 +103,7 @@ impl LelesketchApp {
                                 egui::Align2::CENTER_CENTER,
                                 "+",
                                 egui::FontId::proportional(13.0),
-                                TEXT_PRIMARY,
+                                theme::text_primary(),
                             );
                             if add_resp.on_hover_text(self.t(TextKey::AddSwatch)).clicked() {
                                 self.add_current_color_to_palette();
@@ -269,8 +267,8 @@ impl LelesketchApp {
             .fixed_pos(screen_pos + Vec2::new(0.0, 6.0))
             .show(ctx, |ui| {
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::accent()))
                     .corner_radius(CornerRadius::same(3))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -278,7 +276,7 @@ impl LelesketchApp {
                         ui.label(
                             egui::RichText::new(self.t(TextKey::TextInputLabel))
                                 .size(11.5)
-                                .color(TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
                         let resp = ui.add(
                             egui::TextEdit::multiline(&mut self.text_draft)
@@ -333,6 +331,6 @@ impl LelesketchApp {
         }
 
         // Keep dark background visible in popup theme
-        let _ = BG_PANEL_DARK;
+        let _ = theme::bg_panel_dark();
     }
 }

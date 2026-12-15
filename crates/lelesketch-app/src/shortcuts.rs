@@ -8,6 +8,8 @@ use eframe::egui::{self, Key};
 use lelesketch_core::{BrushSettings, Language, PressureMode, Rgba, TextKey};
 use serde::{Deserialize, Serialize};
 
+use crate::theme::ThemeConfig;
+
 /// Every bindable action in `lelesketch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -423,6 +425,8 @@ pub(crate) struct UserConfig {
     pub(crate) layout: LayoutConfig,
     #[serde(default)]
     pub(crate) pen: PenConfig,
+    #[serde(default)]
+    pub(crate) theme: ThemeConfig,
 }
 
 impl Default for UserConfig {
@@ -439,6 +443,7 @@ impl Default for UserConfig {
             total_usage_secs: 0,
             layout: LayoutConfig::default(),
             pen: PenConfig::default(),
+            theme: ThemeConfig::default(),
         }
     }
 }
@@ -562,6 +567,8 @@ mod tests {
         cfg.layout.tool_dock_width = 58.0;
         cfg.pen.pressure_gamma = 1.4;
         cfg.pen.pressure_hardness = true;
+        cfg.theme.base = crate::theme::BaseTheme::NightRose;
+        cfg.theme.accent_rgb = [225, 118, 156];
 
         let json = serde_json::to_string(&cfg).unwrap();
         let parsed: UserConfig = serde_json::from_str(&json).unwrap();
@@ -573,5 +580,7 @@ mod tests {
         assert!((parsed.layout.tool_dock_width - 58.0).abs() < 0.01);
         assert!((parsed.pen.pressure_gamma - 1.4).abs() < 0.01);
         assert!(parsed.pen.pressure_hardness);
+        assert_eq!(parsed.theme.base, crate::theme::BaseTheme::NightRose);
+        assert_eq!(parsed.theme.accent_rgb, [225, 118, 156]);
     }
 }

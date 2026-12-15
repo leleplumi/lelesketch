@@ -7,6 +7,13 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-14
+
+### Added
+- **Appearance & Theme System (`theme.rs`, `Settings -> Appearance`)**:
+  - Added 5 selectable base studio themes (**Studio Dark**, **OLED Black**, **Night Rose**, **Warm Mocha**, and **Light Studio**) with live switching across `egui` visuals, panels, dockers, toolbars, scrub bars, icons, and modals.
+  - Added custom **Accent Color** picker (`RGB` color dialog, `R`/`G`/`B` numeric steppers, hex readout, and 8 quick swatches) with live preview and automatic contrast/fill derivation persisted in `config.json`.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

@@ -9,7 +9,7 @@ use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke, Vec2};
 use lelesketch_core::decode_image_bytes;
 
 use crate::shortcuts::app_data_dir;
-use crate::theme::{BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
+use crate::theme;
 
 const LOCK_DURATION_SECS: f32 = 30.0;
 const ACCENT_ROSE: Color32 = Color32::from_rgb(225, 118, 156);
@@ -162,7 +162,7 @@ impl GiftModalState {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
+                    .fill(theme::bg_panel())
                     .stroke(Stroke::new(1.5, ACCENT_ROSE))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(18))
@@ -181,8 +181,8 @@ impl GiftModalState {
                         ui.add_space(6.0);
 
                         egui::Frame::NONE
-                            .fill(BG_PANEL_DARK)
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                            .fill(theme::bg_panel_dark())
+                            .stroke(Stroke::new(1.0, theme::border_subtle()))
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::same(14))
                             .show(ui, |ui| {
@@ -201,7 +201,7 @@ impl GiftModalState {
                                         ui.label(
                                             egui::RichText::new(&payload.part1)
                                                 .size(13.5)
-                                                .color(TEXT_PRIMARY),
+                                                .color(theme::text_primary()),
                                         );
 
                                         ui.add_space(12.0);
@@ -213,7 +213,7 @@ impl GiftModalState {
                                         ui.label(
                                             egui::RichText::new(&payload.part2)
                                                 .size(13.5)
-                                                .color(TEXT_PRIMARY),
+                                                .color(theme::text_primary()),
                                         );
                                         ui.add_space(4.0);
                                     });
@@ -229,7 +229,7 @@ impl GiftModalState {
                                         "Aguarde {secs_left}s antes de continuar..."
                                     ))
                                     .size(11.5)
-                                    .color(TEXT_MUTED),
+                                    .color(theme::text_muted()),
                                 );
                             }
                             ui.with_layout(

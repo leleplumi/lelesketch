@@ -2,10 +2,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-use crate::theme::{
-    ACCENT_BLUE, ACCENT_ROW, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE, TEXT_MUTED,
-    TEXT_PRIMARY,
-};
+use crate::theme;
 
 /// Available vector icon glyphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,25 +60,25 @@ pub fn icon_button(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
     let bg = if !enabled {
-        BG_PANEL_DARK
+        theme::bg_panel_dark()
     } else if selected {
-        ACCENT_ROW
+        theme::accent_row()
     } else if response.hovered() {
-        BG_WIDGET_HOVER
+        theme::bg_widget_hover()
     } else {
-        BG_WIDGET
+        theme::bg_widget()
     };
     let border = if selected && enabled {
-        Stroke::new(1.0, ACCENT_BLUE)
+        Stroke::new(1.0, theme::accent())
     } else {
-        Stroke::new(1.0, BORDER_SUBTLE)
+        Stroke::new(1.0, theme::border_subtle())
     };
     let fg = if !enabled {
         Color32::from_rgb(88, 94, 105)
     } else if selected {
         Color32::WHITE
     } else {
-        TEXT_PRIMARY
+        theme::text_primary()
     };
 
     ui.painter()
@@ -396,7 +393,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                     Pos2::new(c.x, rect.top() + h * 0.1),
                     Pos2::new(c.x, rect.bottom() - h * 0.1),
                 ],
-                Stroke::new(1.2, ACCENT_BLUE),
+                Stroke::new(1.2, theme::accent()),
             );
             let left_tri = vec![
                 Pos2::new(c.x - w * 0.12, c.y),
@@ -417,7 +414,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                     Pos2::new(rect.left() + w * 0.1, c.y),
                     Pos2::new(rect.right() - w * 0.1, c.y),
                 ],
-                Stroke::new(1.2, ACCENT_BLUE),
+                Stroke::new(1.2, theme::accent()),
             );
             let top_tri = vec![
                 Pos2::new(c.x, c.y - h * 0.12),
@@ -551,7 +548,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
         IconKind::EyeClosed => {
             painter.line_segment(
                 [Pos2::new(c.x - w * 0.3, c.y), Pos2::new(c.x + w * 0.3, c.y)],
-                Stroke::new(1.5, TEXT_MUTED),
+                Stroke::new(1.5, theme::text_muted()),
             );
         }
         IconKind::Play => {

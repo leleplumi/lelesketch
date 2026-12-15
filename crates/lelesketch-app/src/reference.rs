@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureOptions, Vec
 use lelesketch_core::{CanvasBuffer, Language, Rgba, TextKey, decode_image_bytes};
 
 use crate::clipboard::OsClipboardBridge;
-use crate::theme::{ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED};
+use crate::theme;
 
 /// State for the optional floating reference image panel.
 pub(crate) struct ReferenceImageState {
@@ -96,8 +96,11 @@ impl ReferenceImageState {
 
         let win_alpha = self.window_opacity.clamp(0.15, 1.0);
         let max_win_size = (ctx.content_rect().size() * 0.85).max(Vec2::new(260.0, 240.0));
-        let frame_fill = BG_PANEL.gamma_multiply(win_alpha);
-        let frame_stroke = Stroke::new(1.0, BORDER_SUBTLE.gamma_multiply(win_alpha.max(0.35)));
+        let frame_fill = theme::bg_panel().gamma_multiply(win_alpha);
+        let frame_stroke = Stroke::new(
+            1.0,
+            theme::border_subtle().gamma_multiply(win_alpha.max(0.35)),
+        );
 
         egui::Window::new(language.text(TextKey::ReferencePanel))
             .open(&mut is_open)
@@ -160,7 +163,7 @@ impl ReferenceImageState {
                     ui.label(
                         egui::RichText::new(language.text(TextKey::RefWindowOpacity))
                             .size(11.0)
-                            .color(TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.add_sized(
                         Vec2::new(68.0, 18.0),
@@ -170,7 +173,7 @@ impl ReferenceImageState {
                         ui.label(
                             egui::RichText::new(language.text(TextKey::Opacity))
                                 .size(11.0)
-                                .color(TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
                         ui.add_sized(
                             Vec2::new(68.0, 18.0),
@@ -192,8 +195,11 @@ impl ReferenceImageState {
                 let view_h = (avail.y - footer_reserve).clamp(96.0, max_win_size.y);
                 let (view_rect, resp) =
                     ui.allocate_exact_size(Vec2::new(view_w, view_h), Sense::click_and_drag());
-                ui.painter()
-                    .rect_filled(view_rect, 2.0, BG_PANEL_DARK.gamma_multiply(win_alpha));
+                ui.painter().rect_filled(
+                    view_rect,
+                    2.0,
+                    theme::bg_panel_dark().gamma_multiply(win_alpha),
+                );
                 ui.painter()
                     .rect_stroke(view_rect, 2.0, frame_stroke, egui::StrokeKind::Inside);
 
@@ -276,7 +282,7 @@ impl ReferenceImageState {
                                 pos,
                                 9.0,
                                 preview_c,
-                                Stroke::new(1.5, ACCENT_BLUE),
+                                Stroke::new(1.5, theme::accent()),
                             );
                         }
                     }
@@ -286,7 +292,7 @@ impl ReferenceImageState {
                         egui::Align2::CENTER_CENTER,
                         language.text(TextKey::LoadReference),
                         egui::FontId::proportional(11.5),
-                        TEXT_MUTED,
+                        theme::text_muted(),
                     );
                 }
 
@@ -297,7 +303,7 @@ impl ReferenceImageState {
                     egui::Align2::LEFT_CENTER,
                     language.text(TextKey::RefPickHint),
                     egui::FontId::proportional(10.0),
-                    TEXT_MUTED,
+                    theme::text_muted(),
                 );
             });
 

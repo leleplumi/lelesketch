@@ -7,10 +7,7 @@ use crate::LelesketchApp;
 use crate::shortcuts::{
     AppAction, KeyBinding, LayoutConfig, PenConfig, ShortcutMap, default_palette,
 };
-use crate::theme::{
-    ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BORDER_SUBTLE, TEXT_MUTED,
-    TEXT_PRIMARY,
-};
+use crate::theme::{self, BaseTheme, ThemeConfig};
 use crate::updater::{UpdateStatus, apply_staged_update_and_restart};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -18,6 +15,7 @@ pub(crate) enum SettingsTab {
     #[default]
     Shortcuts,
     Layout,
+    Appearance,
     Pen,
     General,
 }
@@ -68,8 +66,8 @@ impl LelesketchApp {
             .default_size(Vec2::new(540.0, 560.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .corner_radius(CornerRadius::same(3))
                     .inner_margin(egui::Margin::same(10)),
             )
@@ -92,6 +90,16 @@ impl LelesketchApp {
                         .clicked()
                     {
                         self.settings_tab = SettingsTab::Layout;
+                        self.rebinding_action = None;
+                    }
+                    if ui
+                        .selectable_label(
+                            self.settings_tab == SettingsTab::Appearance,
+                            self.t(TextKey::AppearanceTab),
+                        )
+                        .clicked()
+                    {
+                        self.settings_tab = SettingsTab::Appearance;
                         self.rebinding_action = None;
                     }
                     if ui
@@ -120,6 +128,7 @@ impl LelesketchApp {
                 match self.settings_tab {
                     SettingsTab::Shortcuts => self.render_shortcuts_tab(ui),
                     SettingsTab::Layout => self.render_layout_tab(ui),
+                    SettingsTab::Appearance => self.render_appearance_tab(ui),
                     SettingsTab::Pen => self.render_pen_tab(ui),
                     SettingsTab::General => self.render_general_tab(ui),
                 }
@@ -150,8 +159,8 @@ impl LelesketchApp {
         let row_w = ui.available_width();
 
         egui::Frame::NONE
-            .fill(BG_PANEL_DARK)
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .fill(theme::bg_panel_dark())
+            .stroke(Stroke::new(1.0, theme::border_subtle()))
             .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
@@ -171,13 +180,17 @@ impl LelesketchApp {
 
                             let is_waiting = self.rebinding_action == Some(action);
                             egui::Frame::NONE
-                                .fill(if is_waiting { ACCENT_ROW } else { BG_WIDGET })
+                                .fill(if is_waiting {
+                                    theme::accent_row()
+                                } else {
+                                    theme::bg_widget()
+                                })
                                 .stroke(Stroke::new(
                                     1.0,
                                     if is_waiting {
-                                        ACCENT_BLUE
+                                        theme::accent()
                                     } else {
-                                        BORDER_SUBTLE
+                                        theme::border_subtle()
                                     },
                                 ))
                                 .corner_radius(CornerRadius::same(2))
@@ -188,7 +201,7 @@ impl LelesketchApp {
                                         ui.label(
                                             egui::RichText::new(label)
                                                 .size(12.0)
-                                                .color(TEXT_PRIMARY),
+                                                .color(theme::text_primary()),
                                         );
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
@@ -205,7 +218,7 @@ impl LelesketchApp {
                                                         .color(if is_waiting {
                                                             Color32::WHITE
                                                         } else {
-                                                            TEXT_MUTED
+                                                            theme::text_muted()
                                                         }),
                                                 )
                                                 .min_size(Vec2::new(124.0, 22.0));
@@ -296,7 +309,7 @@ impl LelesketchApp {
         ui.label(
             egui::RichText::new(self.t(TextKey::ResizeHint))
                 .size(11.0)
-                .color(TEXT_MUTED),
+                .color(theme::text_muted()),
         );
 
         ui.add_space(10.0);
@@ -345,7 +358,7 @@ impl LelesketchApp {
             ui.label(
                 egui::RichText::new(format!("{lbl_targets}:"))
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
             changed |= ui
                 .checkbox(&mut self.brush.pressure_size, lbl_size)
@@ -363,7 +376,7 @@ impl LelesketchApp {
             ui.label(
                 egui::RichText::new(self.t(TextKey::PressureCurve))
                     .size(12.0)
-                    .color(TEXT_PRIMARY),
+                    .color(theme::text_primary()),
             );
             if ui.small_button(self.t(TextKey::CurveSoft)).clicked() {
                 self.brush.pressure_gamma = 0.65;
@@ -433,7 +446,7 @@ impl LelesketchApp {
         ui.label(
             egui::RichText::new(self.t(TextKey::PressureTestPad))
                 .size(11.5)
-                .color(TEXT_MUTED),
+                .color(theme::text_muted()),
         );
         ui.add_space(4.0);
 
@@ -444,8 +457,8 @@ impl LelesketchApp {
             painter.rect(
                 curve_rect,
                 3.0,
-                BG_PANEL_DARK,
-                Stroke::new(1.0, BORDER_SUBTLE),
+                theme::bg_panel_dark(),
+                Stroke::new(1.0, theme::border_subtle()),
                 egui::StrokeKind::Inside,
             );
             let inner = curve_rect.shrink(10.0);
@@ -462,7 +475,7 @@ impl LelesketchApp {
                     inner.bottom() - y * inner.height(),
                 ));
             }
-            painter.add(egui::Shape::line(pts, Stroke::new(2.0, ACCENT_BLUE)));
+            painter.add(egui::Shape::line(pts, Stroke::new(2.0, theme::accent())));
             let (raw_p, out_p) = self.pen_test_pressure;
             let dot = Pos2::new(
                 inner.left() + raw_p.clamp(0.0, 1.0) * inner.width(),
@@ -478,13 +491,13 @@ impl LelesketchApp {
             pad_painter.rect(
                 pad_rect,
                 3.0,
-                BG_PANEL_DARK,
+                theme::bg_panel_dark(),
                 Stroke::new(
                     1.0,
                     if pad_resp.dragged() {
-                        ACCENT_BLUE
+                        theme::accent()
                     } else {
-                        BORDER_SUBTLE
+                        theme::border_subtle()
                     },
                 ),
                 egui::StrokeKind::Inside,
@@ -564,7 +577,7 @@ impl LelesketchApp {
                 egui::Align2::LEFT_BOTTOM,
                 stats,
                 egui::FontId::monospace(10.0),
-                TEXT_MUTED,
+                theme::text_muted(),
             );
         });
 
@@ -611,12 +624,12 @@ impl LelesketchApp {
             egui::RichText::new(self.t(TextKey::UsageStatsTitle))
                 .strong()
                 .size(13.0)
-                .color(TEXT_PRIMARY),
+                .color(theme::text_primary()),
         );
         ui.add_space(4.0);
         egui::Frame::NONE
-            .fill(BG_PANEL_DARK)
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .fill(theme::bg_panel_dark())
+            .stroke(Stroke::new(1.0, theme::border_subtle()))
             .corner_radius(CornerRadius::same(3))
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
@@ -624,7 +637,7 @@ impl LelesketchApp {
                     ui.label(
                         egui::RichText::new(format!("{}:", self.t(TextKey::TotalAppTime)))
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
@@ -632,7 +645,7 @@ impl LelesketchApp {
                                 .monospace()
                                 .strong()
                                 .size(12.0)
-                                .color(ACCENT_BLUE),
+                                .color(theme::accent()),
                         );
                     });
                 });
@@ -641,14 +654,14 @@ impl LelesketchApp {
                     ui.label(
                         egui::RichText::new(format!("{}:", self.t(TextKey::CurrentSessionTime)))
                             .size(11.5)
-                            .color(TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format_duration(self.session_elapsed_secs()))
                                 .monospace()
                                 .size(11.5)
-                                .color(TEXT_PRIMARY),
+                                .color(theme::text_primary()),
                         );
                     });
                 });
@@ -664,13 +677,13 @@ impl LelesketchApp {
                 egui::RichText::new(self.t(TextKey::UpdatesTitle))
                     .strong()
                     .size(13.0)
-                    .color(TEXT_PRIMARY),
+                    .color(theme::text_primary()),
             );
             ui.label(
                 egui::RichText::new(format!("(v{})", env!("CARGO_PKG_VERSION")))
                     .monospace()
                     .size(11.5)
-                    .color(TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
         });
         ui.add_space(6.0);
@@ -706,12 +719,16 @@ impl LelesketchApp {
                 asset_name,
             } => {
                 ui.colored_label(
-                    ACCENT_BLUE,
+                    theme::accent(),
                     format!("{}: {tag}", self.t(TextKey::UpdateAvailable)),
                 );
                 if !notes.trim().is_empty() {
                     let preview: String = notes.lines().take(5).collect::<Vec<_>>().join("\n");
-                    ui.label(egui::RichText::new(preview).size(11.0).color(TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(preview)
+                            .size(11.0)
+                            .color(theme::text_muted()),
+                    );
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -758,6 +775,209 @@ impl LelesketchApp {
                     self.updater.check_in_background(false);
                 }
             }
+        }
+    }
+
+    fn render_appearance_tab(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+
+        ui.label(
+            egui::RichText::new(self.t(TextKey::BaseThemeLabel))
+                .strong()
+                .size(12.5)
+                .color(theme::text_primary()),
+        );
+        ui.add_space(6.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            for base in BaseTheme::ALL {
+                let selected = self.theme_cfg.base == base;
+                let preview = theme::ThemePalette::from_config(&ThemeConfig {
+                    base,
+                    accent_rgb: base.default_accent(),
+                });
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(100.0, 50.0), Sense::click());
+                let border = if selected {
+                    theme::accent()
+                } else if resp.hovered() {
+                    theme::text_muted()
+                } else {
+                    theme::border_subtle()
+                };
+                ui.painter().rect(
+                    rect,
+                    3.0,
+                    preview.bg_panel,
+                    Stroke::new(if selected { 1.8 } else { 1.0 }, border),
+                    egui::StrokeKind::Inside,
+                );
+                let top_bar = Rect::from_min_size(
+                    rect.min + Vec2::new(4.0, 4.0),
+                    Vec2::new(rect.width() - 8.0, 12.0),
+                );
+                ui.painter()
+                    .rect_filled(top_bar, 2.0, preview.bg_panel_dark);
+                ui.painter().circle_filled(
+                    Pos2::new(top_bar.right() - 8.0, top_bar.center().y),
+                    4.0,
+                    preview.accent,
+                );
+                ui.painter().text(
+                    Pos2::new(rect.center().x, rect.bottom() - 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    self.t(base.label_key()),
+                    egui::FontId::proportional(11.0),
+                    preview.text_primary,
+                );
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    if self.theme_cfg.accent_rgb == self.theme_cfg.base.default_accent() {
+                        self.theme_cfg.accent_rgb = base.default_accent();
+                    }
+                    self.theme_cfg.base = base;
+                    changed = true;
+                }
+            }
+        });
+
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+
+        ui.label(
+            egui::RichText::new(self.t(TextKey::AccentColorLabel))
+                .strong()
+                .size(12.5)
+                .color(theme::text_primary()),
+        );
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            changed |= ui
+                .color_edit_button_srgb(&mut self.theme_cfg.accent_rgb)
+                .changed();
+            let [r, g, b] = self.theme_cfg.accent_rgb;
+            ui.label(
+                egui::RichText::new(format!("#{r:02X}{g:02X}{b:02X}"))
+                    .monospace()
+                    .size(12.0)
+                    .color(theme::text_primary()),
+            );
+            ui.add_space(8.0);
+            let presets: [[u8; 3]; 8] = [
+                [61, 174, 233],
+                [225, 118, 156],
+                [168, 96, 224],
+                [72, 186, 114],
+                [242, 140, 56],
+                [225, 68, 76],
+                [242, 198, 60],
+                [56, 212, 208],
+            ];
+            for rgb in presets {
+                let active = self.theme_cfg.accent_rgb == rgb;
+                let (r_rect, r_resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                ui.painter().rect(
+                    r_rect,
+                    3.0,
+                    Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                    Stroke::new(
+                        if active { 2.0 } else { 1.0 },
+                        if active {
+                            theme::text_primary()
+                        } else {
+                            theme::border_subtle()
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                if r_resp.clicked() {
+                    self.theme_cfg.accent_rgb = rgb;
+                    changed = true;
+                }
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let mut r = self.theme_cfg.accent_rgb[0];
+            let mut g = self.theme_cfg.accent_rgb[1];
+            let mut b = self.theme_cfg.accent_rgb[2];
+            ui.label("R:");
+            if ui
+                .add(egui::DragValue::new(&mut r).range(0..=255))
+                .changed()
+            {
+                self.theme_cfg.accent_rgb[0] = r;
+                changed = true;
+            }
+            ui.label("G:");
+            if ui
+                .add(egui::DragValue::new(&mut g).range(0..=255))
+                .changed()
+            {
+                self.theme_cfg.accent_rgb[1] = g;
+                changed = true;
+            }
+            ui.label("B:");
+            if ui
+                .add(egui::DragValue::new(&mut b).range(0..=255))
+                .changed()
+            {
+                self.theme_cfg.accent_rgb[2] = b;
+                changed = true;
+            }
+        });
+
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(6.0);
+
+        ui.label(
+            egui::RichText::new(self.t(TextKey::ThemePreviewLabel))
+                .size(11.5)
+                .color(theme::text_muted()),
+        );
+        ui.add_space(4.0);
+        egui::Frame::NONE
+            .fill(theme::bg_panel_dark())
+            .stroke(Stroke::new(1.0, theme::border_subtle()))
+            .corner_radius(CornerRadius::same(3))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mut sample_pct = 72.0_f32;
+                    theme::scrub_bar(
+                        ui,
+                        Vec2::new(150.0, 22.0),
+                        self.t(TextKey::Opacity),
+                        "72%",
+                        &mut sample_pct,
+                        0.0..=100.0,
+                    );
+                    let _ = ui.add(
+                        egui::Button::new(
+                            egui::RichText::new(self.t(TextKey::Apply))
+                                .color(theme::text_on_accent()),
+                        )
+                        .fill(theme::accent())
+                        .min_size(Vec2::new(64.0, 22.0)),
+                    );
+                });
+            });
+
+        ui.add_space(12.0);
+        if ui.button(self.t(TextKey::ResetDefaults)).clicked() {
+            self.theme_cfg = ThemeConfig::default();
+            changed = true;
+        }
+
+        if changed {
+            theme::apply_studio_theme(ui.ctx(), &self.theme_cfg);
+            self.save_config();
         }
     }
 }

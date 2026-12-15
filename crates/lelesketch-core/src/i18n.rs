@@ -1137,6 +1137,26 @@ impl Language {
             (Self::PtBr, TextKey::PressureMenu) => "Pressão",
             (Self::En, TextKey::SearchFontHint) => "Search font...",
             (Self::PtBr, TextKey::SearchFontHint) => "Pesquisar fonte...",
+
+            // Appearance & Theme System (v2.0.1)
+            (Self::En, TextKey::AppearanceTab) => "Appearance",
+            (Self::PtBr, TextKey::AppearanceTab) => "Aparência",
+            (Self::En, TextKey::BaseThemeLabel) => "Base Theme",
+            (Self::PtBr, TextKey::BaseThemeLabel) => "Tema Base",
+            (Self::En, TextKey::ThemeDarkSlate) => "Studio Dark",
+            (Self::PtBr, TextKey::ThemeDarkSlate) => "Escuro Padrão",
+            (Self::En, TextKey::ThemeOledBlack) => "OLED Black",
+            (Self::PtBr, TextKey::ThemeOledBlack) => "OLED Preto",
+            (Self::En, TextKey::ThemeNightRose) => "Night Rose",
+            (Self::PtBr, TextKey::ThemeNightRose) => "Rosa Noite",
+            (Self::En, TextKey::ThemeWarmMocha) => "Warm Mocha",
+            (Self::PtBr, TextKey::ThemeWarmMocha) => "Café Quente",
+            (Self::En, TextKey::ThemeLightStudio) => "Light Studio",
+            (Self::PtBr, TextKey::ThemeLightStudio) => "Claro Studio",
+            (Self::En, TextKey::AccentColorLabel) => "Accent Color",
+            (Self::PtBr, TextKey::AccentColorLabel) => "Cor de Destaque",
+            (Self::En, TextKey::ThemePreviewLabel) => "Live Preview",
+            (Self::PtBr, TextKey::ThemePreviewLabel) => "Prévia ao Vivo",
         }
     }
 }
@@ -1473,6 +1493,15 @@ pub enum TextKey {
     PresetPixel,
     PressureMenu,
     SearchFontHint,
+    AppearanceTab,
+    BaseThemeLabel,
+    ThemeDarkSlate,
+    ThemeOledBlack,
+    ThemeNightRose,
+    ThemeWarmMocha,
+    ThemeLightStudio,
+    AccentColorLabel,
+    ThemePreviewLabel,
 }
 
 #[cfg(test)]

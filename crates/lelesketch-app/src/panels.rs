@@ -8,10 +8,7 @@ use lelesketch_core::{
 };
 
 use crate::icons::{IconKind, icon_button, paint_icon};
-use crate::theme::{
-    ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE,
-    TEXT_MUTED, TEXT_PRIMARY, collapsible_docker_header, int_scrub_bar, scrub_bar,
-};
+use crate::theme::{self, collapsible_docker_header, int_scrub_bar, scrub_bar};
 use crate::{ActiveTool, AppClipboard, AudioClipDrag, LelesketchApp, WorkRegion};
 
 impl LelesketchApp {
@@ -30,9 +27,9 @@ impl LelesketchApp {
             .exact_size(dock_w)
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
+                    .fill(theme::bg_panel())
                     .inner_margin(egui::Margin::same(0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0, theme::border_subtle())),
             )
             .show(ui, |ui| {
                 egui::Panel::left("right_dock_resize_grip")
@@ -46,9 +43,9 @@ impl LelesketchApp {
                         );
                         let line_col = if grip_resp.hovered() || grip_resp.dragged() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                            ACCENT_BLUE
+                            theme::accent()
                         } else {
-                            BORDER_SUBTLE
+                            theme::border_subtle()
                         };
                         ui.painter().line_segment(
                             [
@@ -81,9 +78,9 @@ impl LelesketchApp {
                                 );
                                 let line_col = if split_resp.hovered() || split_resp.dragged() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                                    ACCENT_BLUE
+                                    theme::accent()
                                 } else {
-                                    BORDER_SUBTLE
+                                    theme::border_subtle()
                                 };
                                 ui.painter().line_segment(
                                     [
@@ -111,9 +108,9 @@ impl LelesketchApp {
                                 );
                                 let line_col = if split_resp.hovered() || split_resp.dragged() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                                    ACCENT_BLUE
+                                    theme::accent()
                                 } else {
-                                    BORDER_SUBTLE
+                                    theme::border_subtle()
                                 };
                                 ui.painter().line_segment(
                                     [
@@ -261,9 +258,9 @@ impl LelesketchApp {
                             Stroke::new(
                                 1.0,
                                 if swatch == self.fg_color {
-                                    ACCENT_BLUE
+                                    theme::accent()
                                 } else {
-                                    BORDER_SUBTLE
+                                    theme::border_subtle()
                                 },
                             ),
                             egui::StrokeKind::Inside,
@@ -288,8 +285,8 @@ impl LelesketchApp {
                     ui.painter().rect(
                         add_r,
                         2.0,
-                        BG_PANEL_DARK,
-                        Stroke::new(1.0, BORDER_SUBTLE),
+                        theme::bg_panel_dark(),
+                        Stroke::new(1.0, theme::border_subtle()),
                         egui::StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -297,7 +294,7 @@ impl LelesketchApp {
                         egui::Align2::CENTER_CENTER,
                         "+",
                         egui::FontId::proportional(13.0),
-                        TEXT_PRIMARY,
+                        theme::text_primary(),
                     );
                     if add_resp.on_hover_text(self.t(TextKey::AddSwatch)).clicked() {
                         self.add_current_color_to_palette();
@@ -550,8 +547,8 @@ impl LelesketchApp {
 
                 let list_w = ui.available_width();
                 egui::Frame::NONE
-                    .fill(BG_PANEL_DARK)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel_dark())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .show(ui, |ui| {
                         let layers_h = self.layout.layers_list_height.clamp(48.0, 420.0);
                         ui.set_min_height(layers_h);
@@ -590,11 +587,11 @@ impl LelesketchApp {
                                         Sense::click(),
                                     );
                                     let bg = if is_selected {
-                                        ACCENT_ROW
+                                        theme::accent_row()
                                     } else if row_resp.hovered() {
-                                        BG_WIDGET_HOVER
+                                        theme::bg_widget_hover()
                                     } else {
-                                        BG_PANEL_DARK
+                                        theme::bg_panel_dark()
                                     };
                                     let painter = ui.painter();
                                     painter.rect_filled(row_rect, 0.0, bg);
@@ -603,14 +600,14 @@ impl LelesketchApp {
                                             row_rect.min,
                                             Vec2::new(3.0, row_rect.height()),
                                         );
-                                        painter.rect_filled(accent_strip, 0.0, ACCENT_BLUE);
+                                        painter.rect_filled(accent_strip, 0.0, theme::accent());
                                     }
                                     painter.line_segment(
                                         [
                                             Pos2::new(row_rect.left(), row_rect.bottom()),
                                             Pos2::new(row_rect.right(), row_rect.bottom()),
                                         ],
-                                        Stroke::new(1.0, BORDER_SUBTLE),
+                                        Stroke::new(1.0, theme::border_subtle()),
                                     );
 
                                     let eye_zone = Rect::from_min_size(
@@ -622,7 +619,11 @@ impl LelesketchApp {
                                     } else {
                                         IconKind::EyeClosed
                                     };
-                                    let eye_col = if eff_vis { TEXT_PRIMARY } else { TEXT_MUTED };
+                                    let eye_col = if eff_vis {
+                                        theme::text_primary()
+                                    } else {
+                                        theme::text_muted()
+                                    };
                                     paint_icon(painter, eye_zone.shrink(2.0), eye_icon, eye_col);
 
                                     let indent_x = (depth as f32 * 14.0).min(42.0);
@@ -638,7 +639,7 @@ impl LelesketchApp {
                                             egui::Align2::CENTER_CENTER,
                                             if layer.collapsed { "▸" } else { "▾" },
                                             egui::FontId::proportional(11.0),
-                                            TEXT_MUTED,
+                                            theme::text_muted(),
                                         );
                                         cursor_x += 16.0;
                                         Some(cz)
@@ -652,7 +653,7 @@ impl LelesketchApp {
                                             egui::Align2::CENTER_CENTER,
                                             "↳",
                                             egui::FontId::proportional(12.0),
-                                            ACCENT_BLUE,
+                                            theme::accent(),
                                         );
                                         cursor_x += 12.0;
                                     }
@@ -662,7 +663,12 @@ impl LelesketchApp {
                                         Vec2::splat(18.0),
                                     );
                                     if layer.is_group {
-                                        paint_icon(painter, thumb, IconKind::Folder, ACCENT_BLUE);
+                                        paint_icon(
+                                            painter,
+                                            thumb,
+                                            IconKind::Folder,
+                                            theme::accent(),
+                                        );
                                     } else if layer.text_data.is_some() {
                                         painter.rect_filled(
                                             thumb,
@@ -672,7 +678,7 @@ impl LelesketchApp {
                                         painter.rect_stroke(
                                             thumb,
                                             2.0,
-                                            Stroke::new(1.0, ACCENT_BLUE),
+                                            Stroke::new(1.0, theme::accent()),
                                             egui::StrokeKind::Outside,
                                         );
                                         painter.text(
@@ -687,7 +693,7 @@ impl LelesketchApp {
                                         painter.rect_stroke(
                                             thumb,
                                             1.0,
-                                            Stroke::new(1.0, BORDER_SUBTLE),
+                                            Stroke::new(1.0, theme::border_subtle()),
                                             egui::StrokeKind::Outside,
                                         );
                                     }
@@ -702,7 +708,11 @@ impl LelesketchApp {
                                     if layer.clip_to_below {
                                         flags.push_str(" [C]");
                                     }
-                                    let name_col = if eff_vis { TEXT_PRIMARY } else { TEXT_MUTED };
+                                    let name_col = if eff_vis {
+                                        theme::text_primary()
+                                    } else {
+                                        theme::text_muted()
+                                    };
                                     painter.text(
                                         Pos2::new(thumb.right() + 6.0, row_rect.center().y),
                                         egui::Align2::LEFT_CENTER,
@@ -715,7 +725,7 @@ impl LelesketchApp {
                                         egui::Align2::RIGHT_CENTER,
                                         format!("{}%", (layer.opacity * 100.0).round() as u32),
                                         egui::FontId::monospace(10.5),
-                                        TEXT_MUTED,
+                                        theme::text_muted(),
                                     );
 
                                     if row_resp.double_clicked() {
@@ -1243,9 +1253,9 @@ impl LelesketchApp {
             .exact_size(tl_h)
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
+                    .fill(theme::bg_panel())
                     .inner_margin(egui::Margin::same(0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0, theme::border_subtle())),
             )
             .show(ui, |ui| {
                 // Explicit top resize handle (avoids egui resizable Panel feedback loop)
@@ -1255,9 +1265,9 @@ impl LelesketchApp {
                 );
                 let grip_col = if grip_resp.hovered() || grip_resp.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                    ACCENT_BLUE
+                    theme::accent()
                 } else {
-                    BORDER_SUBTLE
+                    theme::border_subtle()
                 };
                 ui.painter().line_segment(
                     [
@@ -1277,14 +1287,14 @@ impl LelesketchApp {
 
                 // Header / transport bar
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
+                    .fill(theme::bg_panel())
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(self.t(TextKey::Timeline))
                                     .size(11.5)
-                                    .color(TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                             ui.separator();
 
@@ -1443,7 +1453,7 @@ impl LelesketchApp {
                                     ui.label(
                                         egui::RichText::new(self.t(TextKey::DragHoldHint))
                                             .size(10.5)
-                                            .color(TEXT_MUTED),
+                                            .color(theme::text_muted()),
                                     );
                                 },
                             );
@@ -1460,8 +1470,8 @@ impl LelesketchApp {
 
                 // Multi-layer dope-sheet timeline + aligned Sound Track grid
                 egui::Frame::NONE
-                    .fill(BG_PANEL_DARK)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel_dark())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .show(ui, |ui| {
                         let grid_avail_h = ui.available_height().max(48.0);
                         let label_col_w = 108.0;
@@ -1747,22 +1757,22 @@ impl LelesketchApp {
                                 }
 
                                 let painter = ui.painter();
-                                painter.rect_filled(ruler_rect, 0.0, BG_PANEL);
+                                painter.rect_filled(ruler_rect, 0.0, theme::bg_panel());
                                 painter.line_segment(
                                     [
                                         Pos2::new(ruler_rect.left(), ruler_rect.bottom()),
                                         Pos2::new(ruler_rect.right(), ruler_rect.bottom()),
                                     ],
-                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                    Stroke::new(1.0, theme::border_subtle()),
                                 );
 
-                                painter.rect_filled(label_col, 0.0, BG_PANEL);
+                                painter.rect_filled(label_col, 0.0, theme::bg_panel());
                                 painter.line_segment(
                                     [
                                         Pos2::new(label_col.right(), label_col.top()),
                                         Pos2::new(label_col.right(), label_col.bottom()),
                                     ],
-                                    Stroke::new(1.0, BORDER_SUBTLE),
+                                    Stroke::new(1.0, theme::border_subtle()),
                                 );
 
                                 for tick in 0..display_cols {
@@ -1779,7 +1789,7 @@ impl LelesketchApp {
                                         egui::Align2::CENTER_CENTER,
                                         format!("{}", tick + 1),
                                         egui::FontId::monospace(10.0),
-                                        TEXT_MUTED,
+                                        theme::text_muted(),
                                     );
                                 }
 
@@ -1790,7 +1800,7 @@ impl LelesketchApp {
                                         Pos2::new(px + 1.0, grid_rect.top() + 1.0),
                                         Vec2::new(cell_unit_w - 2.0, ruler_h - 2.0),
                                     );
-                                    painter.rect_filled(head_rect, 1.0, ACCENT_BLUE);
+                                    painter.rect_filled(head_rect, 1.0, theme::accent());
                                     painter.text(
                                         head_rect.center(),
                                         egui::Align2::CENTER_CENTER,
@@ -1860,7 +1870,7 @@ impl LelesketchApp {
                                                 Vec2::new(label_col_w - 1.0, row_h),
                                             ),
                                             0.0,
-                                            ACCENT_ROW,
+                                            theme::accent_row(),
                                         );
                                     }
                                     painter.text(
@@ -1871,7 +1881,7 @@ impl LelesketchApp {
                                         if is_active_layer {
                                             Color32::WHITE
                                         } else {
-                                            TEXT_MUTED
+                                            theme::text_muted()
                                         },
                                     );
                                     painter.line_segment(
@@ -1896,18 +1906,18 @@ impl LelesketchApp {
                                         let hold = self.project.frame_holds[f_idx].max(1);
 
                                         let cell_fill = if is_cur {
-                                            ACCENT_ROW
+                                            theme::accent_row()
                                         } else if f_idx == self.project.active_frame {
                                             Color32::from_rgb(38, 46, 56)
                                         } else if has_ink {
-                                            BG_WIDGET
+                                            theme::bg_widget()
                                         } else {
                                             Color32::from_rgb(32, 35, 41)
                                         };
                                         let cell_border = if is_cur {
-                                            Stroke::new(1.2, ACCENT_BLUE)
+                                            Stroke::new(1.2, theme::accent())
                                         } else {
-                                            Stroke::new(1.0, BORDER_SUBTLE)
+                                            Stroke::new(1.0, theme::border_subtle())
                                         };
                                         painter.rect(
                                             cell_rect,
@@ -1935,7 +1945,7 @@ impl LelesketchApp {
                                                         cell_rect.bottom() - 2.0,
                                                     ),
                                                 ],
-                                                Stroke::new(2.0, ACCENT_BLUE),
+                                                Stroke::new(2.0, theme::accent()),
                                             );
                                             ui.ctx().set_cursor_icon(
                                                 egui::CursorIcon::ResizeHorizontal,
@@ -1951,13 +1961,17 @@ impl LelesketchApp {
                                                 painter.circle_filled(
                                                     dot_c,
                                                     3.8,
-                                                    if is_cur { ACCENT_BLUE } else { TEXT_PRIMARY },
+                                                    if is_cur {
+                                                        theme::accent()
+                                                    } else {
+                                                        theme::text_primary()
+                                                    },
                                                 );
                                             } else {
                                                 painter.circle_stroke(
                                                     dot_c,
                                                     3.4,
-                                                    Stroke::new(1.2, TEXT_MUTED),
+                                                    Stroke::new(1.2, theme::text_muted()),
                                                 );
                                             }
                                         } else if resolved.is_some() {
@@ -1985,7 +1999,7 @@ impl LelesketchApp {
                                                 egui::Align2::RIGHT_CENTER,
                                                 format!("×{hold}"),
                                                 egui::FontId::monospace(9.5),
-                                                TEXT_MUTED,
+                                                theme::text_muted(),
                                             );
                                         }
 
@@ -2009,16 +2023,16 @@ impl LelesketchApp {
                                             plus_rect,
                                             2.0,
                                             if plus_hover {
-                                                BG_WIDGET_HOVER
+                                                theme::bg_widget_hover()
                                             } else {
                                                 Color32::from_rgb(34, 38, 45)
                                             },
                                             Stroke::new(
                                                 1.0,
                                                 if plus_hover {
-                                                    ACCENT_BLUE
+                                                    theme::accent()
                                                 } else {
-                                                    BORDER_SUBTLE
+                                                    theme::border_subtle()
                                                 },
                                             ),
                                             egui::StrokeKind::Inside,
@@ -2028,7 +2042,7 @@ impl LelesketchApp {
                                             egui::Align2::CENTER_CENTER,
                                             "+",
                                             egui::FontId::proportional(13.0),
-                                            TEXT_PRIMARY,
+                                            theme::text_primary(),
                                         );
                                         if resp.clicked()
                                             && let Some(pos) = resp.interact_pointer_pos()
@@ -2048,7 +2062,7 @@ impl LelesketchApp {
                                             Pos2::new(tx, layers_top),
                                             Pos2::new(tx, grid_rect.bottom()),
                                         ],
-                                        Stroke::new(2.0, ACCENT_BLUE),
+                                        Stroke::new(2.0, theme::accent()),
                                     );
                                 }
 
@@ -2166,16 +2180,16 @@ impl LelesketchApp {
 
     fn render_sound_controls_strip(&mut self, ui: &mut egui::Ui) {
         egui::Frame::NONE
-            .fill(BG_PANEL)
+            .fill(theme::bg_panel())
             .inner_margin(egui::Margin::symmetric(8, 5))
-            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+            .stroke(Stroke::new(1.0, theme::border_subtle()))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new(self.t(TextKey::SoundPanel))
                             .strong()
                             .size(11.5)
-                            .color(ACCENT_BLUE),
+                            .color(theme::accent()),
                     );
                     if ui
                         .add(
@@ -2227,7 +2241,7 @@ impl LelesketchApp {
                         ui.label(
                             egui::RichText::new(format!("{} ({clip_dur:.2}s)", audio.name))
                                 .size(11.0)
-                                .color(TEXT_PRIMARY),
+                                .color(theme::text_primary()),
                         );
 
                         if ui
@@ -2256,7 +2270,11 @@ impl LelesketchApp {
                             audio_changed = true;
                         }
 
-                        ui.label(egui::RichText::new(offset_lbl).size(11.0).color(TEXT_MUTED));
+                        ui.label(
+                            egui::RichText::new(offset_lbl)
+                                .size(11.0)
+                                .color(theme::text_muted()),
+                        );
                         if ui
                             .add(
                                 egui::DragValue::new(&mut audio.offset_frames)
@@ -2272,11 +2290,15 @@ impl LelesketchApp {
                             egui::RichText::new(format!("({offset_s:+.2}s)"))
                                 .monospace()
                                 .size(10.5)
-                                .color(TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
 
                         ui.separator();
-                        ui.label(egui::RichText::new(in_lbl).size(11.0).color(TEXT_MUTED));
+                        ui.label(
+                            egui::RichText::new(in_lbl)
+                                .size(11.0)
+                                .color(theme::text_muted()),
+                        );
                         let max_in = (audio.effective_end_secs() - 0.05).max(0.0);
                         if ui
                             .add(
@@ -2290,7 +2312,11 @@ impl LelesketchApp {
                             audio_changed = true;
                         }
 
-                        ui.label(egui::RichText::new(out_lbl).size(11.0).color(TEXT_MUTED));
+                        ui.label(
+                            egui::RichText::new(out_lbl)
+                                .size(11.0)
+                                .color(theme::text_muted()),
+                        );
                         let min_out = (audio.effective_start_secs() + 0.05).min(raw_dur);
                         let mut out_val = audio.effective_end_secs();
                         if ui
@@ -2330,7 +2356,11 @@ impl LelesketchApp {
                         }
                     } else {
                         ui.separator();
-                        ui.label(egui::RichText::new(empty_lbl).size(11.0).color(TEXT_MUTED));
+                        ui.label(
+                            egui::RichText::new(empty_lbl)
+                                .size(11.0)
+                                .color(theme::text_muted()),
+                        );
                     }
 
                     if remove_audio {
@@ -2375,14 +2405,14 @@ fn paint_audio_track_row(
         egui::Align2::LEFT_CENTER,
         track_title,
         egui::FontId::proportional(11.0),
-        ACCENT_BLUE,
+        theme::accent(),
     );
     painter.line_segment(
         [
             Pos2::new(audio_rect.left(), audio_rect.bottom()),
             Pos2::new(audio_rect.right(), audio_rect.bottom()),
         ],
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0, theme::border_subtle()),
     );
 
     let lane_rect = Rect::from_min_max(
@@ -2396,7 +2426,7 @@ fn paint_audio_track_row(
             egui::Align2::LEFT_CENTER,
             empty_hint,
             egui::FontId::proportional(10.5),
-            TEXT_MUTED,
+            theme::text_muted(),
         );
         return;
     };
@@ -2420,9 +2450,9 @@ fn paint_audio_track_row(
         Color32::from_rgb(22, 50, 66)
     };
     let border = if track.muted {
-        BORDER_SUBTLE
+        theme::border_subtle()
     } else {
-        ACCENT_BLUE
+        theme::accent()
     };
     painter.rect(
         visible_clip,
@@ -2455,12 +2485,12 @@ fn paint_audio_track_row(
         egui::Align2::LEFT_CENTER,
         clip_label,
         egui::FontId::proportional(9.5),
-        TEXT_PRIMARY,
+        theme::text_primary(),
     );
 
     let half_h = (wave_rect.height() * 0.45).max(2.0);
     let wave_color = if track.muted {
-        TEXT_MUTED
+        theme::text_muted()
     } else {
         Color32::from_rgb(102, 204, 245)
     };
@@ -2509,13 +2539,17 @@ fn paint_preset_tile(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
     let bg = if selected {
-        ACCENT_ROW
+        theme::accent_row()
     } else if response.hovered() {
-        BG_WIDGET_HOVER
+        theme::bg_widget_hover()
     } else {
-        BG_WIDGET
+        theme::bg_widget()
     };
-    let border = if selected { ACCENT_BLUE } else { BORDER_SUBTLE };
+    let border = if selected {
+        theme::accent()
+    } else {
+        theme::border_subtle()
+    };
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -2664,7 +2698,7 @@ fn paint_preset_tile(
         if selected {
             Color32::WHITE
         } else {
-            TEXT_PRIMARY
+            theme::text_primary()
         },
     );
 
@@ -2707,8 +2741,8 @@ impl LelesketchApp {
             .min_size(Vec2::new(190.0, 170.0))
             .frame(
                 egui::Frame::NONE
-                    .fill(BG_PANEL)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .fill(theme::bg_panel())
+                    .stroke(Stroke::new(1.0, theme::border_subtle()))
                     .inner_margin(egui::Margin::same(8)),
             )
             .show(ctx, |ui| {
@@ -2738,7 +2772,7 @@ impl LelesketchApp {
                         for (offset, lbl) in redo_labels.iter().enumerate() {
                             let step_num = undo_len + offset + 1;
                             let text = egui::RichText::new(format!("{step_num} · {lbl}"))
-                                .color(TEXT_MUTED);
+                                .color(theme::text_muted());
                             if ui.selectable_label(false, text).clicked() {
                                 target_undo_len = Some(step_num);
                             }
@@ -2746,7 +2780,11 @@ impl LelesketchApp {
                     });
 
                 ui.add_space(3.0);
-                ui.label(egui::RichText::new(hint_lbl).size(10.0).color(TEXT_MUTED));
+                ui.label(
+                    egui::RichText::new(hint_lbl)
+                        .size(10.0)
+                        .color(theme::text_muted()),
+                );
             });
 
         if open != self.layout.show_history_panel {
