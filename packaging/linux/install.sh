@@ -78,6 +78,7 @@ fi
 
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$MIME_DIR"
 
+rm -f "$TARGET_BIN" "$TARGET_BIN.old"
 cp "$SRC_BIN" "$TARGET_BIN"
 chmod 755 "$TARGET_BIN"
 
