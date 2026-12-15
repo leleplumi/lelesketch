@@ -30,3 +30,4 @@ crates/lelesketch-app/gift/
 # Installer bundled staging payload & release output (not committed)
 crates/lelesketch-setup/payload/
 dist/
+run.bat

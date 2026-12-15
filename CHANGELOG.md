@@ -5,6 +5,46 @@ All notable changes to **lelesketch** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [Unreleased]
+
+## [2.0.0] - 2026-12-14
+
+### Added
+- **2.0 Phase 4 — Studio Productivity & Multi-Document Workflow** ([ADR 0004](docs/decisions/0004-v2-roadmap-and-gpu-pipeline.md)):
+  - Added free **Canvas Viewport Rotation** (`Shift+Middle-Drag` or `R+Drag`, top-bar reset/degree indicator, and status bar angle display) and GPU **Mirror View** (`IconKind::FlipView`) flipping the view without altering pixels.
+  - Added **Multi-Document Project Tabs** (`tabs.rs`) with tab switching, new blank tab creation (`+`), per-tab zoom/pan/rotation/selection state preservation, shared clipboard across tabs, and dirty-close prompts.
+  - Added floating **Reference Image Panel** (`reference.rs`) with image file load and `Ctrl+V`/button paste via `OsClipboardBridge`, independent pan/zoom, **Window transparency** (`window_opacity`) + image opacity sliders, grayscale mode, bounded vertical resize, and direct **Eyedropper** picking (`Pick` toggle, `Eyedropper` tool, `Alt+Click`, or right-click).
+  - Added floating **Visual History Panel** (`render_history_window`) listing undo and redo steps with 1-click navigation across history states.
+  - Added **Palette Manager** in the Color Selector supporting `.hex` / `.gpl` import and export, dominant canvas palette extraction (`extract_canvas_palette`), and default palette reset.
+  - Added background **Autosave & Crash Recovery** (`autosave.rs`) writing periodic atomic `.lele` snapshots (`recovery.lele`) and prompting to restore on startup after an ungraceful exit.
+- **2.0 Phase 3 — Layer Groups, Clipping Masks, Live Filters & Direct Text Layers**:
+  - Added collapsible **Layer Groups / Folders** (`add_group_layer`, bulk group delete/move via `HistoryEntry::Batch`, ancestor visibility/lock cascade, and context-menu nesting).
+  - Added **Clipping Masks (`clip_to_below`)** using exact source-atop compositing over the base layer's alpha silhouette, and expanded `BlendMode` with **Darken**, **Lighten**, **Color Dodge**, **Soft Light**, and **Difference** (10 modes total).
+  - Added live-preview **Filters & Adjustments** menu (`Hue / Saturation / Lightness`, `Brightness / Contrast`, `Gaussian Blur`, `Invert Colors`, and `Auto Outline` with **Outside / Center / Inside** placement, **Pixelated / No Halftones** toggle, and `O(W·H)` 2-pass Felzenszwalb-Huttenlocher EDT optimization) in `lelesketch-core::filters`, committed as single undoable `PixelDelta`s.
+  - Added dedicated **Text-Only Layers** (`TextLayerData` backward-compatible with `.lele` via `#[serde(default)]`) with **direct on-canvas typing** (blinking caret, click-and-drag repositioning, live color/font-size editing, searchable OS `.ttf`/`.otf` **Font Catalog** in top bar, and optional **Rasterize Text** conversion), while blocking accidental raster photo pastes onto text layers.
+  - Upgraded **Bézier Pen (`ShapeKind::Bezier`)** to Photoshop-style interactive paths (`BezierNode`: single-click straight corners, click-and-drag curve handles, `Alt+Drag` broken cusps, draggable anchors & handles, click first point to close loop with optional Fill, `Backspace` undo node, `Enter` commit).
+  - Reorganized the top toolbar into a clean compact single-bar layout with grouped `Options`, quick **`Pressure`** (`Pressão`), and `Refine` popovers plus right-reserved layout preventing button overlap across any window width.
+  - Upgraded the Right Studio Dock (`panels.rs`) with clickable **collapsible section headers (`▾` / `▸`)**, a resizable **Color Wheel height splitter**, and an accurately bounded **Layers list splitter**.
+  - Made the **Symmetry Axis** origin (`center_x`, `center_y`) directly draggable on canvas (`Shift` snaps to quarters), editable numerically in `Guides`, and resettable via **Reset Axis**.
+  - Added bilingual (`EN` / `PT-BR`) descriptive hover tooltips across tools, layer locks/masks/groups, filters, guides, and top-bar controls.
+- **2.0 Phase 2 — Creative Engine, Brushes, Shapes, Gradients & Precision Guides**:
+  - Added **Smudge & Blur (`N`)** brush modes plus **Calligraphy**, **Chalk** (spatially coherent paper-tooth grain), and **Splatter** brush tips (`BrushTip`), keeping `SelectionMask` soft alpha masking consistent.
+  - Expanded built-in **Brush Presets** (`BrushPreset`) to 8 differentiated presets (**Sketch Pencil**, **Fineliner**, **Ink Pen**, **Calligraphy**, **Marker**, **Soft Airbrush**, **Charcoal**, **Pixel Pen**) with distinct tip geometry, smoothing, per-brush pressure dynamics, and crisp custom stroke previews.
+  - Added **Shape Tool (`U`)** supporting **Rectangle**, **Ellipse**, **Polygon**, and 4-point **Cubic Bézier** curves (with `Shift` square/circle constraint, fill/outline toggle, live canvas previews, and undo deltas).
+  - Added **Gradient Tool (`G`)** supporting **Linear** and **Radial** gradients (FG -> BG or FG -> Transparent, angle snap with `Shift`, and live vector preview).
+  - Enhanced **Paint Bucket (`F`)** with morphological gap **Expand (`0..=4 px`)** and **All Layers** composite sampling (`flood_fill_active_cel_advanced`).
+  - Added **Guides** popover menu with **Radial Symmetry (`1..=16` axes)**, **Kaleidoscope** mirror mode, zoomed **Pixel Grid**, and draggable **1/2/3-Point Perspective Vanishing Points** with Ruler snap.
+- **2.0 Phase 1 — GPU 120fps Selection Transform & Selection Tools** ([ADR 0004](docs/decisions/0004-v2-roadmap-and-gpu-pipeline.md)):
+  - Moved interactive `FloatingTransform` rendering off CPU onto dedicated GPU textures (`floating_tex` + `above_overlay_tex`) and an `8×8` projective `egui::Mesh`, eliminating per-frame CPU pixel compositing and partial texture uploads when dragging, scaling, rotating, or warping large selections.
+  - Added independent X/Y handle scaling (`Shift` locks aspect ratio), 4-corner **Perspective / Free Transform** (`Ctrl + Drag` corner or `Perspective` toggle), and quick **Center** / **Fit Canvas** transform actions.
+  - Added **Magic Wand (`W`)** selection with adjustable tolerance, contiguous/global mode, and sample-all-layers toggle, plus **Invert Selection (`Ctrl+Shift+I`)**, **+Grow / -Shrink**, **Feather** (soft mask alpha respected by brush/clear/copy), and **Alpha -> Selection** (layers context menu & top bar).
+- **System Image Clipboard (`Ctrl+V` / `Ctrl+C`)**:
+  - Added [`OsClipboardBridge`](crates/lelesketch-app/src/clipboard.rs) via `arboard` so pasting (`Ctrl+V` or canvas right-click `Paste`) imports images copied from browsers, screenshots, or file managers (`CF_HDROP` / `file://` URIs / local paths) directly onto the active cel as a centered, auto-fitted interactive `FloatingTransform`, while copying canvas selections also shares the RGBA bitmap with the OS clipboard.
+
+### Fixed
+- **Linux X11 Stylus Pressure (UGEE M708 & XInput2 Tablets)**:
+  - Added [`StylusMonitor`](crates/lelesketch-app/src/stylus.rs) using runtime-loaded `libX11` + `libXi` (`x11-dl`) to read XInput2 `Abs Pressure` valuators (`XI_RawMotion` / `XI_RawButtonPress`) on Linux X11, working around `winit` 0.30's unimplemented X11 tablet pressure forwarding (`force: None`).
+
 ## [0.1.3] - 2026-12-14
 
 ### Fixed

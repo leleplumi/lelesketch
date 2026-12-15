@@ -12,6 +12,7 @@ gift-edition = []
 
 [dependencies]
 lelesketch-core = { path = "../lelesketch-core" }
+arboard = "3"
 eframe = "0.38.0"
 egui = "0.38.0"
 discord-rich-presence = "1.1.0"
@@ -21,6 +22,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

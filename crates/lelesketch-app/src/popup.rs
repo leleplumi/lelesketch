@@ -1,12 +1,12 @@
 //! Right-click Krita-style Quick Pop-Up Palette and inline Text Tool popover.
 
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Sense, Stroke, Vec2};
 use lelesketch_core::{BrushPreset, Rgba, TextKey, TextStamp};
 
 use crate::theme::{
     ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, scrub_bar,
 };
-use crate::{ActiveTool, LelesketchApp};
+use crate::{ActiveTool, LelesketchApp, ViewportTransform};
 
 impl LelesketchApp {
     /// Renders the right-click Quick Pop-Up Palette over the canvas when open.
@@ -230,13 +230,7 @@ impl LelesketchApp {
                                 self.cut_selection();
                                 close_requested = true;
                             }
-                            if ui
-                                .add_enabled(
-                                    self.clipboard.is_some(),
-                                    egui::Button::new(self.t(TextKey::Paste)),
-                                )
-                                .clicked()
-                            {
+                            if ui.button(self.t(TextKey::Paste)).clicked() {
                                 self.paste_clipboard();
                                 close_requested = true;
                             }
@@ -262,19 +256,11 @@ impl LelesketchApp {
     }
 
     /// Renders an inline floating editor when placing text with the Text tool (`T`).
-    pub(crate) fn render_text_popover(
-        &mut self,
-        ctx: &egui::Context,
-        canvas_rect: Rect,
-        scale: f32,
-    ) {
+    pub(crate) fn render_text_popover(&mut self, ctx: &egui::Context, vp: ViewportTransform) {
         let Some(canvas_pos) = self.text_anchor else {
             return;
         };
-        let screen_pos = Pos2::new(
-            canvas_rect.min.x + canvas_pos.x * scale,
-            canvas_rect.min.y + canvas_pos.y * scale,
-        );
+        let screen_pos = vp.to_screen(canvas_pos);
         let mut apply_text = false;
         let mut cancel_text = false;
 
@@ -326,8 +312,9 @@ impl LelesketchApp {
             self.text_anchor = None;
             self.text_draft.clear();
         } else if apply_text {
+            let font_bytes = self.fonts.bytes_for(&self.text_font_name).to_vec();
             let stamp = TextStamp {
-                font_bytes: &self.font_bytes,
+                font_bytes: &font_bytes,
                 text: &self.text_draft,
                 origin_x: canvas_pos.x,
                 origin_y: canvas_pos.y,

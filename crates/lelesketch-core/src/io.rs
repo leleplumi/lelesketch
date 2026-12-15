@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio::AudioTrack;
 use crate::canvas::{BlendMode, CanvasBuffer, Rgba, SymmetrySettings};
 use crate::document::{LayerTrack, OnionSkinSettings, Project};
+use crate::text::TextLayerData;
 
 const MAGIC: &[u8; 5] = b"LELE1";
 
@@ -69,8 +70,18 @@ struct LayerMeta {
     visible: bool,
     locked: bool,
     alpha_lock: bool,
+    #[serde(default)]
+    clip_to_below: bool,
+    #[serde(default)]
+    collapsed: bool,
+    #[serde(default)]
+    is_group: bool,
+    #[serde(default)]
+    parent_id: Option<u64>,
     opacity: f32,
     blend_mode: BlendMode,
+    #[serde(default)]
+    text_data: Option<TextLayerData>,
     cel_frames: Vec<usize>,
 }
 
@@ -128,8 +139,13 @@ pub fn save_project_to_bytes(project: &Project) -> Result<Vec<u8>, String> {
             visible: l.visible,
             locked: l.locked,
             alpha_lock: l.alpha_lock,
+            clip_to_below: l.clip_to_below,
+            collapsed: l.collapsed,
+            is_group: l.is_group,
+            parent_id: l.parent_id,
             opacity: l.opacity,
             blend_mode: l.blend_mode,
+            text_data: l.text_data.clone(),
             cel_frames: l.cels.keys().copied().collect(),
         })
         .collect();
@@ -233,8 +249,13 @@ pub fn load_project_from_bytes(bytes: &[u8]) -> Result<Project, String> {
             visible: lm.visible,
             locked: lm.locked,
             alpha_lock: lm.alpha_lock,
+            clip_to_below: lm.clip_to_below,
+            collapsed: lm.collapsed,
+            is_group: lm.is_group,
+            parent_id: lm.parent_id,
             opacity: lm.opacity,
             blend_mode: lm.blend_mode,
+            text_data: lm.text_data,
             cels,
         });
     }
@@ -399,6 +420,157 @@ pub fn export_gif_to_file(
     Ok(())
 }
 
+/// Parses hex colors (`#RRGGBB`, `RRGGBB`, or `#RRGGBBAA` per line or space-separated).
+#[must_use]
+pub fn parse_hex_palette(text: &str) -> Vec<Rgba> {
+    let mut out = Vec::new();
+    for raw_tok in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let hex = raw_tok.trim().trim_start_matches('#');
+        if hex.len() == 6
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+            )
+        {
+            out.push(Rgba::new(r, g, b, 255));
+        } else if hex.len() == 8
+            && let (Ok(r), Ok(g), Ok(b), Ok(a)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+                u8::from_str_radix(&hex[6..8], 16),
+            )
+        {
+            out.push(Rgba::new(r, g, b, a));
+        }
+    }
+    out
+}
+
+/// Formats `colors` as newline-separated `#RRGGBB` hex lines.
+#[must_use]
+pub fn format_hex_palette(colors: &[Rgba]) -> String {
+    let mut out = String::new();
+    for c in colors {
+        out.push_str(&format!("#{:02X}{:02X}{:02X}\n", c.r, c.g, c.b));
+    }
+    out
+}
+
+/// Parses a GIMP Palette (`.gpl`) file into RGBA swatches.
+#[must_use]
+pub fn parse_gpl_palette(text: &str) -> Vec<Rgba> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("GIMP")
+            || trimmed.starts_with("Name:")
+            || trimmed.starts_with("Columns:")
+        {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(rs), Some(gs), Some(bs)) = (parts.next(), parts.next(), parts.next())
+            && let (Ok(r), Ok(g), Ok(b)) = (rs.parse::<u8>(), gs.parse::<u8>(), bs.parse::<u8>())
+        {
+            out.push(Rgba::new(r, g, b, 255));
+        }
+    }
+    out
+}
+
+/// Formats `colors` in standard GIMP Palette (`.gpl`) format.
+#[must_use]
+pub fn format_gpl_palette(name: &str, colors: &[Rgba]) -> String {
+    let mut out = format!("GIMP Palette\nName: {name}\nColumns: 8\n#\n");
+    for (idx, c) in colors.iter().enumerate() {
+        out.push_str(&format!(
+            "{:3} {:3} {:3}\tColor {}\n",
+            c.r,
+            c.g,
+            c.b,
+            idx + 1
+        ));
+    }
+    out
+}
+
+/// Extracts up to `max_colors` dominant distinct opaque colors from `buf`.
+#[must_use]
+pub fn extract_canvas_palette(buf: &CanvasBuffer, max_colors: usize) -> Vec<Rgba> {
+    let cap = max_colors.max(1);
+    let bytes = buf.as_bytes();
+    let total_px = (bytes.len() / 4).max(1);
+    // Stride large images so extraction finishes in < 5ms even at 4K
+    let stride = (total_px / 120_000).max(1);
+    #[derive(Default)]
+    struct Bucket {
+        sum_r: u64,
+        sum_g: u64,
+        sum_b: u64,
+        count: usize,
+    }
+    let mut buckets: BTreeMap<(u8, u8, u8), Bucket> = BTreeMap::new();
+    let (chunks, _) = bytes.as_chunks::<4>();
+    for px in chunks.iter().step_by(stride) {
+        if px[3] < 32 {
+            continue;
+        }
+        let key = (px[0] / 12, px[1] / 12, px[2] / 12);
+        let entry = buckets.entry(key).or_default();
+        entry.sum_r += u64::from(px[0]);
+        entry.sum_g += u64::from(px[1]);
+        entry.sum_b += u64::from(px[2]);
+        entry.count += 1;
+    }
+    let mut ranked: Vec<(usize, Rgba)> = buckets
+        .into_values()
+        .map(|b| {
+            let c = b.count as u64;
+            (
+                b.count,
+                Rgba::new(
+                    (b.sum_r / c) as u8,
+                    (b.sum_g / c) as u8,
+                    (b.sum_b / c) as u8,
+                    255,
+                ),
+            )
+        })
+        .collect();
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let mut out: Vec<Rgba> = Vec::with_capacity(cap);
+    for (_, col) in &ranked {
+        if out.len() >= cap {
+            break;
+        }
+        let too_close = out.iter().any(|existing| {
+            let dr = i32::from(col.r) - i32::from(existing.r);
+            let dg = i32::from(col.g) - i32::from(existing.g);
+            let db = i32::from(col.b) - i32::from(existing.b);
+            dr * dr + dg * dg + db * db < 750
+        });
+        if !too_close {
+            out.push(*col);
+        }
+    }
+    if out.len() < cap {
+        for (_, col) in ranked {
+            if out.len() >= cap {
+                break;
+            }
+            if !out.contains(&col) {
+                out.push(col);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,5 +628,28 @@ mod tests {
         let gif_bytes = std::fs::read(&gif_path).expect("read gif");
         assert!(gif_bytes.starts_with(b"GIF8"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn palette_hex_gpl_and_extract_work() {
+        let colors = vec![Rgba::new(255, 40, 60, 255), Rgba::new(30, 180, 240, 255)];
+        let hex = format_hex_palette(&colors);
+        assert_eq!(parse_hex_palette(&hex), colors);
+        let gpl = format_gpl_palette("Test", &colors);
+        assert_eq!(parse_gpl_palette(&gpl), colors);
+
+        let mut buf = CanvasBuffer::new(16, 16);
+        for y in 0..8 {
+            for x in 0..16 {
+                buf.set_pixel_unchecked(x, y, colors[0]);
+            }
+        }
+        for y in 8..16 {
+            for x in 0..16 {
+                buf.set_pixel_unchecked(x, y, colors[1]);
+            }
+        }
+        let extracted = extract_canvas_palette(&buf, 8);
+        assert_eq!(extracted.len(), 2);
     }
 }

@@ -2,7 +2,7 @@
 
 A lightweight, responsive 2D raster frame-by-frame animation and sketching desktop application built in **Rust** with `eframe` (`egui` + `wgpu`).
 
-> **v0.1.3** — Core drawing, customizable layout & drawing-only mode, pen pressure curve & live test pad, multi-track timeline, onion skinning, audio timeline & sync, native `.lele` project persistence, and PNG/GIF/WAV/MP4 export.
+> **v2.0.0** — 120fps GPU selection/perspective transforms, layer groups & clipping masks, 10 blend modes, live filters (`HSL`, `Blur`, `Auto Outline`), direct text layers with font search, Photoshop-style Bézier pen, 8 varied brush presets, multi-document tabs, floating reference & history panels, palette manager, and autosave crash recovery.
 
 ## Features
 

@@ -3,12 +3,14 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use lelesketch_core::{
     AudioTrack, BlendMode, BrushPreset, HistoryEntry, PEAKS_PER_SECOND, Rgba, TextKey,
+    extract_canvas_palette, format_gpl_palette, format_hex_palette, parse_gpl_palette,
+    parse_hex_palette,
 };
 
 use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{
     ACCENT_BLUE, ACCENT_ROW, BG_PANEL, BG_PANEL_DARK, BG_WIDGET, BG_WIDGET_HOVER, BORDER_SUBTLE,
-    TEXT_MUTED, TEXT_PRIMARY, docker_header, int_scrub_bar, scrub_bar,
+    TEXT_MUTED, TEXT_PRIMARY, collapsible_docker_header, int_scrub_bar, scrub_bar,
 };
 use crate::{ActiveTool, AppClipboard, AudioClipDrag, LelesketchApp, WorkRegion};
 
@@ -72,33 +74,63 @@ impl LelesketchApp {
                     .show(ui, |ui| {
                         if self.layout.show_color_panel {
                             self.render_color_docker(ui);
+                            if !self.layout.collapse_color_panel {
+                                let (split_rect, split_resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 6.0),
+                                    Sense::drag(),
+                                );
+                                let line_col = if split_resp.hovered() || split_resp.dragged() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                    ACCENT_BLUE
+                                } else {
+                                    BORDER_SUBTLE
+                                };
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(split_rect.left() + 8.0, split_rect.center().y),
+                                        Pos2::new(split_rect.right() - 8.0, split_rect.center().y),
+                                    ],
+                                    Stroke::new(1.0, line_col),
+                                );
+                                if split_resp.dragged() {
+                                    self.layout.color_wheel_size = (self.layout.color_wheel_size
+                                        + split_resp.drag_delta().y)
+                                        .clamp(88.0, 260.0);
+                                }
+                                if split_resp.drag_stopped() {
+                                    self.save_config();
+                                }
+                            }
                         }
                         if self.layout.show_layers_panel {
                             self.render_layers_docker(ui);
-                            let (split_rect, split_resp) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 6.0),
-                                Sense::drag(),
-                            );
-                            let line_col = if split_resp.hovered() || split_resp.dragged() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                                ACCENT_BLUE
-                            } else {
-                                BORDER_SUBTLE
-                            };
-                            ui.painter().line_segment(
-                                [
-                                    Pos2::new(split_rect.left() + 8.0, split_rect.center().y),
-                                    Pos2::new(split_rect.right() - 8.0, split_rect.center().y),
-                                ],
-                                Stroke::new(1.0, line_col),
-                            );
-                            if split_resp.dragged() {
-                                self.layout.layers_list_height = (self.layout.layers_list_height
-                                    + split_resp.drag_delta().y)
-                                    .clamp(84.0, 460.0);
-                            }
-                            if split_resp.drag_stopped() {
-                                self.save_config();
+                            if !self.layout.collapse_layers_panel {
+                                let (split_rect, split_resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 6.0),
+                                    Sense::drag(),
+                                );
+                                let line_col = if split_resp.hovered() || split_resp.dragged() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                    ACCENT_BLUE
+                                } else {
+                                    BORDER_SUBTLE
+                                };
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(split_rect.left() + 8.0, split_rect.center().y),
+                                        Pos2::new(split_rect.right() - 8.0, split_rect.center().y),
+                                    ],
+                                    Stroke::new(1.0, line_col),
+                                );
+                                if split_resp.dragged() {
+                                    self.layout.layers_list_height =
+                                        (self.layout.layers_list_height
+                                            + split_resp.drag_delta().y)
+                                            .clamp(48.0, 420.0);
+                                }
+                                if split_resp.drag_stopped() {
+                                    self.save_config();
+                                }
                             }
                         } else {
                             self.layers_panel_rect = None;
@@ -111,11 +143,18 @@ impl LelesketchApp {
     }
 
     fn render_color_docker(&mut self, ui: &mut egui::Ui) {
-        docker_header(ui, self.t(TextKey::ColorSelector));
+        let hdr = self.t(TextKey::ColorSelector).to_owned();
+        if collapsible_docker_header(ui, &hdr, &mut self.layout.collapse_color_panel) {
+            self.save_config();
+        }
+        if self.layout.collapse_color_panel {
+            return;
+        }
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(8, 6))
+            .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
-                let wheel_size = (ui.available_width() - 28.0).clamp(120.0, 260.0);
+                let max_wheel = (ui.available_width() - 24.0).clamp(88.0, 260.0);
+                let wheel_size = self.layout.color_wheel_size.clamp(88.0, max_wheel);
                 ui.vertical_centered(|ui| {
                     let mut color = self.fg_color;
                     if self.color_wheel.ui(ui, &mut color, wheel_size) {
@@ -124,6 +163,83 @@ impl LelesketchApp {
                             self.brush.color = color;
                         }
                     }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let pal_lbl = self.t(TextKey::PaletteMenu);
+                    let imp_lbl = self.t(TextKey::ImportPalette);
+                    let exp_hex_lbl = self.t(TextKey::ExportPaletteHex);
+                    let exp_gpl_lbl = self.t(TextKey::ExportPaletteGpl);
+                    let extract_lbl = self.t(TextKey::ExtractPalette);
+                    let reset_lbl = self.t(TextKey::ResetPalette);
+                    ui.menu_button(pal_lbl, |ui| {
+                        if ui.button(imp_lbl).clicked() {
+                            ui.close();
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Palette (.hex, .gpl)", &["hex", "gpl", "txt"])
+                                .pick_file()
+                                && let Ok(text) = std::fs::read_to_string(&path)
+                            {
+                                let is_gpl = path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| e.eq_ignore_ascii_case("gpl"));
+                                let parsed = if is_gpl {
+                                    parse_gpl_palette(&text)
+                                } else {
+                                    let hex = parse_hex_palette(&text);
+                                    if hex.is_empty() {
+                                        parse_gpl_palette(&text)
+                                    } else {
+                                        hex
+                                    }
+                                };
+                                if !parsed.is_empty() {
+                                    self.palette = parsed;
+                                    self.save_config();
+                                }
+                            }
+                        }
+                        if ui.button(exp_hex_lbl).clicked() {
+                            ui.close();
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("HEX Palette", &["hex"])
+                                .set_file_name("palette.hex")
+                                .save_file()
+                            {
+                                let _ = std::fs::write(path, format_hex_palette(&self.palette));
+                            }
+                        }
+                        if ui.button(exp_gpl_lbl).clicked() {
+                            ui.close();
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("GIMP Palette", &["gpl"])
+                                .set_file_name("palette.gpl")
+                                .save_file()
+                            {
+                                let _ = std::fs::write(
+                                    path,
+                                    format_gpl_palette("lelesketch", &self.palette),
+                                );
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(extract_lbl).clicked() {
+                            ui.close();
+                            if let Some(composite) = &self.composite_cache {
+                                let extracted = extract_canvas_palette(composite, 12);
+                                if !extracted.is_empty() {
+                                    self.palette = extracted;
+                                    self.save_config();
+                                }
+                            }
+                        }
+                        if ui.button(reset_lbl).clicked() {
+                            ui.close();
+                            self.palette = crate::shortcuts::default_palette();
+                            self.save_config();
+                        }
+                    });
                 });
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
@@ -211,22 +327,45 @@ impl LelesketchApp {
     }
 
     fn render_layers_docker(&mut self, ui: &mut egui::Ui) {
-        docker_header(ui, self.t(TextKey::Layers));
+        let hdr = self.t(TextKey::Layers).to_owned();
+        if collapsible_docker_header(ui, &hdr, &mut self.layout.collapse_layers_panel) {
+            self.save_config();
+        }
+        if self.layout.collapse_layers_panel {
+            self.layers_panel_rect = None;
+            return;
+        }
         let frame_resp = egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
-                // Blend mode + Alpha Lock / Lock row
-                let (mut cur_blend, mut cur_alpha_lock, mut cur_locked, mut cur_op_pct) = self
-                    .project
-                    .active_layer_ref()
-                    .map_or((BlendMode::Normal, false, false, 100.0), |l| {
-                        (l.blend_mode, l.alpha_lock, l.locked, l.opacity * 100.0)
-                    });
+                // Blend mode + Alpha Lock / Content Lock / Clipping Mask row
+                let (
+                    mut cur_blend,
+                    mut cur_alpha_lock,
+                    mut cur_locked,
+                    mut cur_clip,
+                    mut cur_op_pct,
+                    can_clip_active,
+                    is_group_active,
+                ) = self.project.active_layer_ref().map_or(
+                    (BlendMode::Normal, false, false, false, 100.0, false, false),
+                    |l| {
+                        (
+                            l.blend_mode,
+                            l.alpha_lock,
+                            l.locked,
+                            l.clip_to_below,
+                            l.opacity * 100.0,
+                            self.project.can_clip_layer(self.project.active_layer),
+                            l.is_group,
+                        )
+                    },
+                );
 
                 ui.horizontal(|ui| {
                     let blend_label = self.language.blend_mode(cur_blend);
                     egui::ComboBox::from_id_salt("layer_blend_combo")
-                        .width(108.0)
+                        .width(100.0)
                         .selected_text(blend_label)
                         .show_ui(ui, |ui| {
                             for mode in BlendMode::ALL {
@@ -251,15 +390,17 @@ impl LelesketchApp {
                                     self.invalidate_full_canvas();
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .on_hover_text(self.t(TextKey::HintBlendMode));
 
                     if icon_button(
                         ui,
                         IconKind::AlphaLock,
                         22.0,
                         cur_alpha_lock,
-                        true,
-                        self.t(TextKey::AlphaLock),
+                        !is_group_active,
+                        self.t(TextKey::HintAlphaLock),
                     )
                     .clicked()
                     {
@@ -283,7 +424,7 @@ impl LelesketchApp {
                         22.0,
                         cur_locked,
                         true,
-                        self.t(TextKey::LockLayer),
+                        self.t(TextKey::HintContentLock),
                     )
                     .clicked()
                     {
@@ -298,6 +439,31 @@ impl LelesketchApp {
                                 before,
                                 after,
                             });
+                        }
+                    }
+
+                    if icon_button(
+                        ui,
+                        IconKind::ClipMask,
+                        22.0,
+                        cur_clip,
+                        can_clip_active || cur_clip,
+                        self.t(TextKey::HintClipMask),
+                    )
+                    .clicked()
+                    {
+                        cur_clip = !cur_clip;
+                        if let Some(layer) = self.project.active_layer_mut() {
+                            let before = layer.meta_snapshot();
+                            let layer_id = layer.id;
+                            layer.clip_to_below = cur_clip;
+                            let after = layer.meta_snapshot();
+                            self.push_history(HistoryEntry::LayerProps {
+                                layer_id,
+                                before,
+                                after,
+                            });
+                            self.invalidate_full_canvas();
                         }
                     }
                 });
@@ -370,20 +536,37 @@ impl LelesketchApp {
                 )> = None;
                 let mut start_rename: Option<usize> = None;
                 let mut commit_rename = false;
+                let mut pending_set_parent: Option<(usize, Option<u64>)> = None;
+                let mut pending_toggle_clip: Option<usize> = None;
+                let mut pending_edit_text: Option<(usize, u64)> = None;
+                let mut pending_rasterize_text: Option<usize> = None;
+                let groups_list: Vec<(u64, String)> = self
+                    .project
+                    .layers
+                    .iter()
+                    .filter(|l| l.is_group)
+                    .map(|l| (l.id, l.name.clone()))
+                    .collect();
 
                 let list_w = ui.available_width();
                 egui::Frame::NONE
                     .fill(BG_PANEL_DARK)
                     .stroke(Stroke::new(1.0, BORDER_SUBTLE))
                     .show(ui, |ui| {
-                        let layers_h = self.layout.layers_list_height.clamp(84.0, 460.0);
+                        let layers_h = self.layout.layers_list_height.clamp(48.0, 420.0);
+                        ui.set_min_height(layers_h);
+                        ui.set_max_height(layers_h);
                         egui::ScrollArea::vertical()
                             .id_salt("layers_scroll")
-                            .min_scrolled_height(layers_h.min(126.0))
+                            .min_scrolled_height(layers_h)
                             .max_height(layers_h)
+                            .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 for idx in (0..layer_count).rev() {
+                                    if self.project.layer_hidden_by_collapse(idx) {
+                                        continue;
+                                    }
                                     if self.renaming_layer == Some(idx) {
                                         let resp = ui.add_sized(
                                             [list_w - 4.0, 26.0],
@@ -397,6 +580,9 @@ impl LelesketchApp {
                                         continue;
                                     }
 
+                                    let depth = self.project.layer_depth(idx);
+                                    let can_clip_this = self.project.can_clip_layer(idx);
+                                    let eff_vis = self.project.is_layer_effectively_visible(idx);
                                     let layer = &mut self.project.layers[idx];
                                     let is_selected = idx == active_layer;
                                     let (row_rect, row_resp) = ui.allocate_exact_size(
@@ -436,37 +622,93 @@ impl LelesketchApp {
                                     } else {
                                         IconKind::EyeClosed
                                     };
-                                    paint_icon(
-                                        painter,
-                                        eye_zone.shrink(2.0),
-                                        eye_icon,
-                                        TEXT_PRIMARY,
-                                    );
+                                    let eye_col = if eff_vis { TEXT_PRIMARY } else { TEXT_MUTED };
+                                    paint_icon(painter, eye_zone.shrink(2.0), eye_icon, eye_col);
+
+                                    let indent_x = (depth as f32 * 14.0).min(42.0);
+                                    let mut cursor_x = eye_zone.right() + 5.0 + indent_x;
+
+                                    let collapse_zone = if layer.is_group {
+                                        let cz = Rect::from_min_size(
+                                            Pos2::new(cursor_x, row_rect.top() + 5.0),
+                                            Vec2::splat(16.0),
+                                        );
+                                        painter.text(
+                                            cz.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            if layer.collapsed { "▸" } else { "▾" },
+                                            egui::FontId::proportional(11.0),
+                                            TEXT_MUTED,
+                                        );
+                                        cursor_x += 16.0;
+                                        Some(cz)
+                                    } else {
+                                        None
+                                    };
+
+                                    if layer.clip_to_below {
+                                        painter.text(
+                                            Pos2::new(cursor_x + 4.0, row_rect.center().y),
+                                            egui::Align2::CENTER_CENTER,
+                                            "↳",
+                                            egui::FontId::proportional(12.0),
+                                            ACCENT_BLUE,
+                                        );
+                                        cursor_x += 12.0;
+                                    }
 
                                     let thumb = Rect::from_min_size(
-                                        Pos2::new(eye_zone.right() + 6.0, row_rect.top() + 5.0),
+                                        Pos2::new(cursor_x, row_rect.top() + 5.0),
                                         Vec2::splat(18.0),
                                     );
-                                    painter.rect_filled(thumb, 1.0, Color32::WHITE);
-                                    painter.rect_stroke(
-                                        thumb,
-                                        1.0,
-                                        Stroke::new(1.0, BORDER_SUBTLE),
-                                        egui::StrokeKind::Outside,
-                                    );
+                                    if layer.is_group {
+                                        paint_icon(painter, thumb, IconKind::Folder, ACCENT_BLUE);
+                                    } else if layer.text_data.is_some() {
+                                        painter.rect_filled(
+                                            thumb,
+                                            2.0,
+                                            Color32::from_rgb(48, 58, 72),
+                                        );
+                                        painter.rect_stroke(
+                                            thumb,
+                                            2.0,
+                                            Stroke::new(1.0, ACCENT_BLUE),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                        painter.text(
+                                            thumb.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "T",
+                                            egui::FontId::monospace(11.5),
+                                            Color32::WHITE,
+                                        );
+                                    } else {
+                                        painter.rect_filled(thumb, 1.0, Color32::WHITE);
+                                        painter.rect_stroke(
+                                            thumb,
+                                            1.0,
+                                            Stroke::new(1.0, BORDER_SUBTLE),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                    }
 
-                                    let flags = match (layer.alpha_lock, layer.locked) {
-                                        (true, true) => " [A·L]",
-                                        (true, false) => " [A]",
-                                        (false, true) => " [L]",
-                                        (false, false) => "",
-                                    };
+                                    let mut flags = String::new();
+                                    if layer.alpha_lock {
+                                        flags.push_str(" [A]");
+                                    }
+                                    if layer.locked {
+                                        flags.push_str(" [L]");
+                                    }
+                                    if layer.clip_to_below {
+                                        flags.push_str(" [C]");
+                                    }
+                                    let name_col = if eff_vis { TEXT_PRIMARY } else { TEXT_MUTED };
                                     painter.text(
-                                        Pos2::new(thumb.right() + 7.0, row_rect.center().y),
+                                        Pos2::new(thumb.right() + 6.0, row_rect.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         format!("{}{flags}", layer.name),
                                         egui::FontId::proportional(11.5),
-                                        TEXT_PRIMARY,
+                                        name_col,
                                     );
                                     painter.text(
                                         Pos2::new(row_rect.right() - 7.0, row_rect.center().y),
@@ -477,7 +719,11 @@ impl LelesketchApp {
                                     );
 
                                     if row_resp.double_clicked() {
-                                        start_rename = Some(idx);
+                                        if layer.text_data.is_some() {
+                                            pending_edit_text = Some((idx, layer.id));
+                                        } else {
+                                            start_rename = Some(idx);
+                                        }
                                     } else if row_resp.clicked() {
                                         if row_resp
                                             .interact_pointer_pos()
@@ -488,6 +734,12 @@ impl LelesketchApp {
                                             let after = layer.meta_snapshot();
                                             toggled_vis_prop = Some((layer.id, before, after));
                                             toggled_vis = true;
+                                        } else if let Some(cz) = collapse_zone
+                                            && row_resp
+                                                .interact_pointer_pos()
+                                                .is_some_and(|p| cz.expand(3.0).contains(p))
+                                        {
+                                            layer.collapsed = !layer.collapsed;
                                         } else {
                                             new_active = Some(idx);
                                         }
@@ -496,12 +748,79 @@ impl LelesketchApp {
                                     let mut ctx_action: Option<u8> = None;
                                     let can_paste_layer =
                                         matches!(self.clipboard, Some(AppClipboard::Layer(_)));
+                                    let is_grp = layer.is_group;
+                                    let is_txt = layer.text_data.is_some();
+                                    let cur_clip = layer.clip_to_below;
+                                    let cur_parent = layer.parent_id;
+                                    let cur_id = layer.id;
                                     row_resp.context_menu(|ui| {
                                         if ui.button(self.language.text(TextKey::Rename)).clicked()
                                         {
                                             ctx_action = Some(1);
                                             ui.close();
                                         }
+                                        if is_txt {
+                                            if ui
+                                                .button(self.language.text(TextKey::EditText))
+                                                .clicked()
+                                            {
+                                                pending_edit_text = Some((idx, cur_id));
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(self.language.text(TextKey::RasterizeText))
+                                                .clicked()
+                                            {
+                                                pending_rasterize_text = Some(idx);
+                                                ui.close();
+                                            }
+                                        }
+                                        if (can_clip_this || cur_clip)
+                                            && ui
+                                                .selectable_label(
+                                                    cur_clip,
+                                                    self.language.text(TextKey::ClipMask),
+                                                )
+                                                .clicked()
+                                        {
+                                            pending_toggle_clip = Some(idx);
+                                            ui.close();
+                                        }
+                                        let available_groups: Vec<&(u64, String)> = groups_list
+                                            .iter()
+                                            .filter(|(gid, _)| *gid != cur_id)
+                                            .collect();
+                                        if !available_groups.is_empty() {
+                                            ui.menu_button(
+                                                self.language.text(TextKey::PutInGroup),
+                                                |ui| {
+                                                    for (gid, gname) in available_groups {
+                                                        if ui
+                                                            .selectable_label(
+                                                                cur_parent == Some(*gid),
+                                                                gname,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            pending_set_parent =
+                                                                Some((idx, Some(*gid)));
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        }
+                                        if cur_parent.is_some()
+                                            && ui
+                                                .button(
+                                                    self.language.text(TextKey::RemoveFromGroup),
+                                                )
+                                                .clicked()
+                                        {
+                                            pending_set_parent = Some((idx, None));
+                                            ui.close();
+                                        }
+                                        ui.separator();
                                         if ui.button(self.language.text(TextKey::Copy)).clicked() {
                                             ctx_action = Some(7);
                                             ui.close();
@@ -525,7 +844,13 @@ impl LelesketchApp {
                                             ctx_action = Some(2);
                                             ui.close();
                                         }
-                                        if idx > 0
+                                        if !is_grp
+                                            && idx > 0
+                                            && !self
+                                                .project
+                                                .layers
+                                                .get(idx - 1)
+                                                .is_some_and(|l| l.is_group)
                                             && ui
                                                 .button(self.language.text(TextKey::MergeDown))
                                                 .clicked()
@@ -533,18 +858,30 @@ impl LelesketchApp {
                                             ctx_action = Some(3);
                                             ui.close();
                                         }
-                                        if ui
-                                            .button(self.language.text(TextKey::ClearLayer))
-                                            .clicked()
-                                        {
-                                            ctx_action = Some(4);
-                                            ui.close();
+                                        if !is_grp && !is_txt {
+                                            if ui
+                                                .button(self.language.text(TextKey::ClearLayer))
+                                                .clicked()
+                                            {
+                                                ctx_action = Some(4);
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(self.language.text(TextKey::FlipHorizontal))
+                                                .clicked()
+                                            {
+                                                ctx_action = Some(5);
+                                                ui.close();
+                                            }
                                         }
-                                        if ui
-                                            .button(self.language.text(TextKey::FlipHorizontal))
-                                            .clicked()
+                                        if !is_grp
+                                            && ui
+                                                .button(
+                                                    self.language.text(TextKey::AlphaToSelection),
+                                                )
+                                                .clicked()
                                         {
-                                            ctx_action = Some(5);
+                                            ctx_action = Some(9);
                                             ui.close();
                                         }
                                         if layer_count > 1
@@ -601,6 +938,7 @@ impl LelesketchApp {
                                             }
                                             7 => self.copy_active_layer(),
                                             8 => self.paste_clipboard(),
+                                            9 => self.select_active_layer_alpha(),
                                             _ => {}
                                         }
                                     }
@@ -614,6 +952,35 @@ impl LelesketchApp {
                         before,
                         after,
                     });
+                }
+                if let Some(idx) = pending_toggle_clip
+                    && let Some(layer) = self.project.layers.get_mut(idx)
+                {
+                    let before = layer.meta_snapshot();
+                    let layer_id = layer.id;
+                    layer.clip_to_below = !layer.clip_to_below;
+                    let after = layer.meta_snapshot();
+                    self.push_history(HistoryEntry::LayerProps {
+                        layer_id,
+                        before,
+                        after,
+                    });
+                    self.invalidate_full_canvas();
+                }
+                if let Some((idx, gid)) = pending_set_parent
+                    && let Some(entry) = self.project.set_layer_parent(idx, gid)
+                {
+                    self.push_history(entry);
+                    self.invalidate_full_canvas();
+                }
+                if let Some(idx) = pending_rasterize_text
+                    && let Some(entry) = self.project.rasterize_text_layer(idx)
+                {
+                    self.push_history(entry);
+                }
+                if let Some((idx, lid)) = pending_edit_text {
+                    self.project.active_layer = idx;
+                    self.begin_editing_text_layer(lid);
                 }
 
                 if commit_rename && let Some(idx) = self.renaming_layer.take() {
@@ -641,6 +1008,7 @@ impl LelesketchApp {
 
                 if let Some(idx) = new_active {
                     self.commit_floating_transform();
+                    self.commit_active_text_edit();
                     self.project.active_layer = idx;
                     self.invalidate_full_canvas();
                 } else if toggled_vis {
@@ -654,22 +1022,53 @@ impl LelesketchApp {
                     if icon_button(
                         ui,
                         IconKind::Plus,
-                        23.0,
+                        22.0,
                         false,
                         true,
-                        self.t(TextKey::AddLayer),
+                        self.t(TextKey::HintAddLayer),
                     )
                     .clicked()
                     {
                         self.commit_floating_transform();
+                        self.commit_active_text_edit();
                         let entry = self.project.add_layer(layer_prefix);
+                        self.push_history(entry);
+                        self.invalidate_full_canvas();
+                    }
+                    let group_prefix = self.t(TextKey::GroupDefaultName);
+                    if icon_button(
+                        ui,
+                        IconKind::Folder,
+                        22.0,
+                        false,
+                        true,
+                        self.t(TextKey::HintGroup),
+                    )
+                    .clicked()
+                    {
+                        self.commit_floating_transform();
+                        self.commit_active_text_edit();
+                        let entry = self.project.add_group_layer(group_prefix);
                         self.push_history(entry);
                         self.invalidate_full_canvas();
                     }
                     if icon_button(
                         ui,
+                        IconKind::Text,
+                        22.0,
+                        self.tool == ActiveTool::Text,
+                        true,
+                        self.t(TextKey::HintAddTextLayer),
+                    )
+                    .clicked()
+                    {
+                        self.commit_floating_transform();
+                        self.select_tool(ActiveTool::Text);
+                    }
+                    if icon_button(
+                        ui,
                         IconKind::Duplicate,
-                        23.0,
+                        22.0,
                         false,
                         true,
                         self.t(TextKey::DuplicateLayer),
@@ -682,12 +1081,23 @@ impl LelesketchApp {
                         }
                         self.invalidate_full_canvas();
                     }
+                    let can_merge = self.project.active_layer > 0
+                        && !self
+                            .project
+                            .layers
+                            .get(self.project.active_layer)
+                            .is_some_and(|l| l.is_group)
+                        && !self
+                            .project
+                            .layers
+                            .get(self.project.active_layer - 1)
+                            .is_some_and(|l| l.is_group);
                     if icon_button(
                         ui,
                         IconKind::MergeDown,
-                        23.0,
+                        22.0,
                         false,
-                        self.project.active_layer > 0,
+                        can_merge,
                         self.t(TextKey::MergeDown),
                     )
                     .clicked()
@@ -701,7 +1111,7 @@ impl LelesketchApp {
                     if icon_button(
                         ui,
                         IconKind::ArrowUp,
-                        23.0,
+                        22.0,
                         false,
                         self.project.active_layer + 1 < layer_count,
                         self.t(TextKey::MoveLayerUp),
@@ -715,7 +1125,7 @@ impl LelesketchApp {
                     if icon_button(
                         ui,
                         IconKind::ArrowDown,
-                        23.0,
+                        22.0,
                         false,
                         self.project.active_layer > 0,
                         self.t(TextKey::MoveLayerDown),
@@ -730,7 +1140,7 @@ impl LelesketchApp {
                         if icon_button(
                             ui,
                             IconKind::Trash,
-                            23.0,
+                            22.0,
                             false,
                             layer_count > 1,
                             self.t(TextKey::DeleteLayer),
@@ -738,6 +1148,7 @@ impl LelesketchApp {
                         .clicked()
                         {
                             self.commit_floating_transform();
+                            self.commit_active_text_edit();
                             if let Some(entry) = self.project.delete_active_layer() {
                                 self.push_history(entry);
                             }
@@ -759,20 +1170,30 @@ impl LelesketchApp {
     }
 
     fn render_presets_docker(&mut self, ui: &mut egui::Ui) {
-        docker_header(ui, self.t(TextKey::BrushPresets));
+        let hdr = self.t(TextKey::BrushPresets).to_owned();
+        if collapsible_docker_header(ui, &hdr, &mut self.layout.collapse_presets_panel) {
+            self.save_config();
+        }
+        if self.layout.collapse_presets_panel {
+            return;
+        }
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(8, 6))
+            .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 let presets = [
                     (BrushPreset::Pencil, TextKey::PresetPencil),
+                    (BrushPreset::Fineliner, TextKey::PresetFineliner),
                     (BrushPreset::InkPen, TextKey::PresetInk),
-                    (BrushPreset::SoftAirbrush, TextKey::PresetSoft),
+                    (BrushPreset::Calligraphy, TextKey::PresetCalligraphy),
                     (BrushPreset::Marker, TextKey::PresetMarker),
+                    (BrushPreset::SoftAirbrush, TextKey::PresetSoft),
+                    (BrushPreset::Charcoal, TextKey::PresetCharcoal),
+                    (BrushPreset::Pixel, TextKey::PresetPixel),
                 ];
                 let card_w = ((ui.available_width() - 6.0) * 0.5).max(80.0);
                 egui::Grid::new("brush_presets_grid")
                     .num_columns(2)
-                    .spacing([6.0, 6.0])
+                    .spacing([5.0, 4.0])
                     .show(ui, |ui| {
                         for (idx, (preset, label_key)) in presets.iter().enumerate() {
                             let selected = self.active_preset == Some(*preset)
@@ -790,11 +1211,17 @@ impl LelesketchApp {
                             }
                         }
                     });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let pix_label = self.t(TextKey::Pixelated);
+                    let p_sz = self.t(TextKey::PressureSize);
+                    let p_op = self.t(TextKey::PressureOpacity);
+                    let pix_label = self.t(TextKey::PixelatedShort);
                     let pix_tip = self.t(TextKey::PixelatedTooltip);
-                    ui.checkbox(&mut self.brush.pixelated, pix_label)
+                    ui.toggle_value(&mut self.brush.pressure_size, p_sz)
+                        .on_hover_text(self.t(TextKey::PressureSize));
+                    ui.toggle_value(&mut self.brush.pressure_opacity, p_op)
+                        .on_hover_text(self.t(TextKey::PressureOpacity));
+                    ui.toggle_value(&mut self.brush.pixelated, pix_label)
                         .on_hover_text(pix_tip);
                 });
             });
@@ -2080,7 +2507,7 @@ fn paint_preset_tile(
     width: f32,
     selected: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
     let bg = if selected {
         ACCENT_ROW
     } else if response.hovered() {
@@ -2099,34 +2526,141 @@ fn paint_preset_tile(
     );
 
     let preview_rect = Rect::from_min_size(
-        rect.min + Vec2::new(4.0, 4.0),
-        Vec2::new(rect.width() - 8.0, 20.0),
+        rect.min + Vec2::new(4.0, 3.0),
+        Vec2::new(rect.width() - 8.0, 17.0),
     );
-    painter.rect_filled(preview_rect, 1.0, Color32::from_rgb(232, 234, 238));
-    let (stroke_w, alpha) = match preset {
-        BrushPreset::Pencil => (1.5, 200),
-        BrushPreset::InkPen => (2.6, 255),
-        BrushPreset::SoftAirbrush => (7.0, 85),
-        BrushPreset::Marker => (5.2, 165),
-    };
-    let pts: Vec<Pos2> = (0..=14)
+    painter.rect_filled(preview_rect, 1.0, Color32::from_rgb(234, 236, 240));
+    let stroke_painter = ui.painter_at(preview_rect.shrink(1.0));
+    let pts: Vec<Pos2> = (0..=28)
         .map(|i| {
-            let t = i as f32 / 14.0;
+            let t = i as f32 / 28.0;
             let x = preview_rect.left() + 8.0 + t * (preview_rect.width() - 16.0);
-            let y = preview_rect.center().y - (t * std::f32::consts::TAU).sin() * 4.5;
+            let y = preview_rect.center().y - (t * std::f32::consts::TAU).sin() * 4.2;
             Pos2::new(x, y)
         })
         .collect();
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new(stroke_w, Color32::from_rgba_unmultiplied(28, 30, 36, alpha)),
-    ));
+
+    match preset {
+        BrushPreset::Pencil => {
+            // Sketchy graphite pass + subtle offset construction hairline
+            let offset_pts: Vec<Pos2> = pts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let t = i as f32 / 28.0;
+                    *p + Vec2::new(0.8, (t * 9.0).sin() * 0.9 - 0.6)
+                })
+                .collect();
+            stroke_painter.add(egui::Shape::line(
+                offset_pts,
+                Stroke::new(0.8, Color32::from_rgba_unmultiplied(68, 72, 82, 105)),
+            ));
+            for (i, seg) in pts.windows(2).enumerate() {
+                let t = i as f32 / 27.0;
+                let edge_fade = (1.0 - (t - 0.5).abs() * 1.4).clamp(0.45, 1.0);
+                let a = (205.0 * edge_fade) as u8;
+                stroke_painter.line_segment(
+                    [seg[0], seg[1]],
+                    Stroke::new(1.15, Color32::from_rgba_unmultiplied(46, 50, 58, a)),
+                );
+            }
+        }
+        BrushPreset::Fineliner => {
+            stroke_painter.add(egui::Shape::line(
+                pts,
+                Stroke::new(1.4, Color32::from_rgb(18, 20, 24)),
+            ));
+        }
+        BrushPreset::InkPen => {
+            let ink = Color32::from_rgb(18, 20, 24);
+            let n = pts.len();
+            for i in 0..(n - 1) {
+                let t = (i as f32 + 0.5) / (n - 1) as f32;
+                let w = 0.6 + 4.4 * (t * std::f32::consts::PI).sin().powf(0.85);
+                stroke_painter.line_segment([pts[i], pts[i + 1]], Stroke::new(w, ink));
+            }
+        }
+        BrushPreset::Calligraphy => {
+            let ink = Color32::from_rgb(22, 24, 30);
+            let nib_perp = Vec2::new(0.78, 0.62);
+            for w in pts.windows(2) {
+                let d = w[1] - w[0];
+                let len = d.length();
+                if len > 0.05 {
+                    let dir = d / len;
+                    let width_px = 0.8 + 4.0 * dir.dot(nib_perp).abs();
+                    stroke_painter.line_segment([w[0], w[1]], Stroke::new(width_px, ink));
+                }
+            }
+        }
+        BrushPreset::Marker => {
+            let col = Color32::from_rgba_unmultiplied(46, 128, 198, 145);
+            stroke_painter.add(egui::Shape::line(pts, Stroke::new(6.0, col)));
+        }
+        BrushPreset::SoftAirbrush => {
+            for (width_px, alpha) in [(9.5, 22), (7.0, 32), (4.8, 48), (2.8, 72)] {
+                stroke_painter.add(egui::Shape::line(
+                    pts.clone(),
+                    Stroke::new(width_px, Color32::from_rgba_unmultiplied(32, 36, 44, alpha)),
+                ));
+            }
+        }
+        BrushPreset::Charcoal => {
+            // Soft powdery charcoal base + dense spatial paper-tooth speckles
+            stroke_painter.add(egui::Shape::line(
+                pts.clone(),
+                Stroke::new(4.2, Color32::from_rgba_unmultiplied(42, 44, 50, 70)),
+            ));
+            let mut h: u32 = 0x1357_9BDF;
+            for (i, p) in pts.iter().enumerate() {
+                let t = i as f32 / 28.0;
+                let env = (t * std::f32::consts::PI).sin().clamp(0.25, 1.0);
+                for _ in 0..8 {
+                    h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let u = ((h & 0xFF) as f32 / 255.0) * 2.0 - 1.0;
+                    let v = (((h >> 8) & 0xFF) as f32 / 255.0) * 2.0 - 1.0;
+                    let a = (((h >> 16) & 0x7F) as u8).saturating_add(75);
+                    let pos = *p + Vec2::new(u * 2.4 * env, v * 2.8 * env);
+                    stroke_painter.rect_filled(
+                        Rect::from_center_size(pos, Vec2::splat(1.25)),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(28, 30, 36, a),
+                    );
+                }
+            }
+        }
+        BrushPreset::Pixel => {
+            // Contiguous Bresenham staircase pixels without diagonal gaps
+            let cell = 2.0_f32;
+            let cols = ((preview_rect.width() - 16.0) / cell).floor().max(4.0) as i32;
+            let origin_x = (preview_rect.left() + 8.0).round();
+            let mid_y = preview_rect.center().y.round();
+            let mut prev_gy: Option<i32> = None;
+            let ink = Color32::from_rgb(20, 22, 26);
+            for gx in 0..=cols {
+                let t = gx as f32 / cols as f32;
+                let gy = (-(t * std::f32::consts::TAU).sin() * 4.2 / cell).round() as i32;
+                let y0 = prev_gy.unwrap_or(gy).min(gy);
+                let y1 = prev_gy.unwrap_or(gy).max(gy);
+                for yy in y0..=y1 {
+                    let px = origin_x + gx as f32 * cell;
+                    let py = mid_y + yy as f32 * cell;
+                    stroke_painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(px, py), Vec2::splat(cell)),
+                        0.0,
+                        ink,
+                    );
+                }
+                prev_gy = Some(gy);
+            }
+        }
+    }
 
     painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 9.5),
+        Pos2::new(rect.center().x, rect.bottom() - 8.5),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(10.5),
+        egui::FontId::proportional(10.0),
         if selected {
             Color32::WHITE
         } else {
@@ -2135,4 +2669,127 @@ fn paint_preset_tile(
     );
 
     response
+}
+
+impl LelesketchApp {
+    /// Floating Visual History timeline showing undo and redo steps with click-to-jump navigation.
+    pub(crate) fn render_history_window(&mut self, ctx: &egui::Context) {
+        if !self.layout.show_history_panel {
+            return;
+        }
+        let mut open = self.layout.show_history_panel;
+        let title = self.t(TextKey::HistoryPanel).to_owned();
+        let initial_lbl = self.t(TextKey::InitialState).to_owned();
+        let hint_lbl = self.t(TextKey::HistoryJumpHint).to_owned();
+        let undo_len = self.history.undo_entries().len();
+
+        let undo_labels: Vec<String> = self
+            .history
+            .undo_entries()
+            .iter()
+            .map(|e| history_entry_label(self.language, e))
+            .collect();
+        let redo_labels: Vec<String> = self
+            .history
+            .redo_entries()
+            .iter()
+            .rev()
+            .map(|e| history_entry_label(self.language, e))
+            .collect();
+
+        let mut target_undo_len: Option<usize> = None;
+
+        egui::Window::new(title)
+            .open(&mut open)
+            .resizable(true)
+            .collapsible(true)
+            .default_size(Vec2::new(230.0, 290.0))
+            .min_size(Vec2::new(190.0, 170.0))
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height((ui.available_height() - 22.0).max(100.0))
+                    .show(ui, |ui| {
+                        let initial_active = undo_len == 0;
+                        if ui
+                            .selectable_label(initial_active, format!("0 · {initial_lbl}"))
+                            .clicked()
+                        {
+                            target_undo_len = Some(0);
+                        }
+
+                        for (idx, lbl) in undo_labels.iter().enumerate() {
+                            let step_num = idx + 1;
+                            let is_current = step_num == undo_len;
+                            if ui
+                                .selectable_label(is_current, format!("{step_num} · {lbl}"))
+                                .clicked()
+                            {
+                                target_undo_len = Some(step_num);
+                            }
+                        }
+
+                        for (offset, lbl) in redo_labels.iter().enumerate() {
+                            let step_num = undo_len + offset + 1;
+                            let text = egui::RichText::new(format!("{step_num} · {lbl}"))
+                                .color(TEXT_MUTED);
+                            if ui.selectable_label(false, text).clicked() {
+                                target_undo_len = Some(step_num);
+                            }
+                        }
+                    });
+
+                ui.add_space(3.0);
+                ui.label(egui::RichText::new(hint_lbl).size(10.0).color(TEXT_MUTED));
+            });
+
+        if open != self.layout.show_history_panel {
+            self.layout.show_history_panel = open;
+            self.save_config();
+        }
+
+        if let Some(target) = target_undo_len {
+            self.jump_to_history_step(target);
+        }
+    }
+}
+
+fn history_entry_label(lang: lelesketch_core::Language, entry: &HistoryEntry) -> String {
+    match entry {
+        HistoryEntry::Pixels(_) => lang.text(TextKey::Brush).to_owned(),
+        HistoryEntry::InsertLayer { layer, .. } => {
+            format!("{}: {}", lang.text(TextKey::AddLayer), layer.name)
+        }
+        HistoryEntry::DeleteLayer { layer, .. } => {
+            format!("{}: {}", lang.text(TextKey::DeleteLayer), layer.name)
+        }
+        HistoryEntry::MoveLayer { .. } => lang.text(TextKey::MoveLayerUp).to_owned(),
+        HistoryEntry::MergeLayerDown { .. } => lang.text(TextKey::MergeDown).to_owned(),
+        HistoryEntry::LayerProps { after, .. } => {
+            format!("{} ({})", lang.text(TextKey::Layers), after.name)
+        }
+        HistoryEntry::InsertFrame { idx, .. } => {
+            format!("{} #{}", lang.text(TextKey::AddFrame), idx + 1)
+        }
+        HistoryEntry::DeleteFrame { idx, .. } => {
+            format!("{} #{}", lang.text(TextKey::DeleteFrame), idx + 1)
+        }
+        HistoryEntry::ReplaceCel { frame_idx, .. } => {
+            format!("{} #{}", lang.text(TextKey::ClearLayer), frame_idx + 1)
+        }
+        HistoryEntry::MoveFrame { .. } => lang.text(TextKey::NextFrame).to_owned(),
+        HistoryEntry::FrameHold { after_hold, .. } => {
+            format!("{}: {}x", lang.text(TextKey::Hold), after_hold)
+        }
+        HistoryEntry::Batch(items) => items.first().map_or_else(
+            || lang.text(TextKey::FiltersMenu).to_owned(),
+            |first| history_entry_label(lang, first),
+        ),
+    }
 }

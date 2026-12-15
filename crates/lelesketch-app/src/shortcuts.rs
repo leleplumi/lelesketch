@@ -13,12 +13,16 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AppAction {
     ToolBrush,
+    ToolSmudge,
     ToolEraser,
     ToolBucket,
+    ToolGradient,
+    ToolShape,
     ToolRuler,
     ToolMoveTransform,
     ToolRectSelect,
     ToolLassoSelect,
+    ToolMagicWand,
     ToolText,
     ToolEyedropper,
     BrushSizeDown,
@@ -37,6 +41,7 @@ pub(crate) enum AppAction {
     Paste,
     SelectAll,
     Deselect,
+    InvertSelection,
     DeleteSelection,
     ClearCel,
     FlipHorizontal,
@@ -50,14 +55,18 @@ pub(crate) enum AppAction {
 }
 
 impl AppAction {
-    pub(crate) const ALL: [Self; 35] = [
+    pub(crate) const ALL: [Self; 40] = [
         Self::ToolBrush,
+        Self::ToolSmudge,
         Self::ToolEraser,
         Self::ToolBucket,
+        Self::ToolGradient,
+        Self::ToolShape,
         Self::ToolRuler,
         Self::ToolMoveTransform,
         Self::ToolRectSelect,
         Self::ToolLassoSelect,
+        Self::ToolMagicWand,
         Self::ToolText,
         Self::ToolEyedropper,
         Self::BrushSizeDown,
@@ -76,6 +85,7 @@ impl AppAction {
         Self::Paste,
         Self::SelectAll,
         Self::Deselect,
+        Self::InvertSelection,
         Self::DeleteSelection,
         Self::ClearCel,
         Self::FlipHorizontal,
@@ -92,12 +102,16 @@ impl AppAction {
     pub(crate) const fn label_key(self) -> TextKey {
         match self {
             Self::ToolBrush => TextKey::Brush,
+            Self::ToolSmudge => TextKey::Smudge,
             Self::ToolEraser => TextKey::Eraser,
             Self::ToolBucket => TextKey::Bucket,
+            Self::ToolGradient => TextKey::GradientTool,
+            Self::ToolShape => TextKey::ShapeTool,
             Self::ToolRuler => TextKey::Ruler,
             Self::ToolMoveTransform => TextKey::MoveTransform,
             Self::ToolRectSelect => TextKey::RectSelect,
             Self::ToolLassoSelect => TextKey::LassoSelect,
+            Self::ToolMagicWand => TextKey::MagicWand,
             Self::ToolText => TextKey::TextTool,
             Self::ToolEyedropper => TextKey::Eyedropper,
             Self::BrushSizeDown => TextKey::BrushSizeDown,
@@ -116,6 +130,7 @@ impl AppAction {
             Self::Paste => TextKey::Paste,
             Self::SelectAll => TextKey::SelectAll,
             Self::Deselect => TextKey::Deselect,
+            Self::InvertSelection => TextKey::InvertSelection,
             Self::DeleteSelection => TextKey::DeleteSelection,
             Self::ClearCel => TextKey::ClearLayer,
             Self::FlipHorizontal => TextKey::FlipHorizontal,
@@ -199,12 +214,16 @@ impl Default for ShortcutMap {
         };
 
         set(AppAction::ToolBrush, B, false, false, false);
+        set(AppAction::ToolSmudge, N, false, false, false);
         set(AppAction::ToolEraser, E, false, false, false);
         set(AppAction::ToolBucket, F, false, false, false);
+        set(AppAction::ToolGradient, G, false, false, false);
+        set(AppAction::ToolShape, U, false, false, false);
         set(AppAction::ToolRuler, L, false, false, false);
         set(AppAction::ToolMoveTransform, T, true, false, false);
         set(AppAction::ToolRectSelect, M, false, false, false);
         set(AppAction::ToolLassoSelect, Q, false, false, false);
+        set(AppAction::ToolMagicWand, W, false, false, false);
         set(AppAction::ToolText, T, false, false, false);
         set(AppAction::ToolEyedropper, I, false, false, false);
 
@@ -225,6 +244,7 @@ impl Default for ShortcutMap {
         set(AppAction::Paste, V, true, false, false);
         set(AppAction::SelectAll, A, true, false, false);
         set(AppAction::Deselect, A, true, true, false);
+        set(AppAction::InvertSelection, I, true, true, false);
         set(AppAction::DeleteSelection, Delete, false, false, false);
         set(AppAction::ClearCel, Backspace, false, false, false);
         set(AppAction::FlipHorizontal, H, true, true, false);
@@ -304,6 +324,12 @@ pub(crate) struct LayoutConfig {
     pub(crate) show_layers_panel: bool,
     pub(crate) show_presets_panel: bool,
     pub(crate) show_status_bar: bool,
+    pub(crate) show_reference_panel: bool,
+    pub(crate) show_history_panel: bool,
+    pub(crate) collapse_color_panel: bool,
+    pub(crate) collapse_layers_panel: bool,
+    pub(crate) collapse_presets_panel: bool,
+    pub(crate) color_wheel_size: f32,
     pub(crate) layers_list_height: f32,
     pub(crate) timeline_height: f32,
     pub(crate) right_dock_width: f32,
@@ -320,7 +346,13 @@ impl Default for LayoutConfig {
             show_layers_panel: true,
             show_presets_panel: true,
             show_status_bar: true,
-            layers_list_height: 150.0,
+            show_reference_panel: false,
+            show_history_panel: false,
+            collapse_color_panel: false,
+            collapse_layers_panel: false,
+            collapse_presets_panel: false,
+            color_wheel_size: 164.0,
+            layers_list_height: 112.0,
             timeline_height: 154.0,
             right_dock_width: 274.0,
             tool_dock_width: 46.0,

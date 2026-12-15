@@ -2,6 +2,7 @@
 
 use crate::canvas::{BlendMode, CanvasBuffer, DirtyRect};
 use crate::document::LayerTrack;
+use crate::text::TextLayerData;
 
 /// Snapshot of a layer's non-pixel metadata for undoable property edits.
 #[derive(Debug, Clone, PartialEq)]
@@ -10,8 +11,13 @@ pub struct LayerMetaSnapshot {
     pub visible: bool,
     pub locked: bool,
     pub alpha_lock: bool,
+    pub clip_to_below: bool,
+    pub collapsed: bool,
+    pub is_group: bool,
+    pub parent_id: Option<u64>,
     pub opacity: f32,
     pub blend_mode: BlendMode,
+    pub text_data: Option<TextLayerData>,
 }
 
 /// Reversible pixel edit restricted to a single [`DirtyRect`] on one layer track and frame.
@@ -46,9 +52,9 @@ pub enum HistoryEntry {
     },
     MergeLayerDown {
         upper_idx: usize,
-        upper: LayerTrack,
-        lower_before: LayerTrack,
-        lower_after: LayerTrack,
+        upper: Box<LayerTrack>,
+        lower_before: Box<LayerTrack>,
+        lower_after: Box<LayerTrack>,
     },
     LayerProps {
         layer_id: u64,
@@ -86,6 +92,8 @@ pub enum HistoryEntry {
         before_hold: u32,
         after_hold: u32,
     },
+    /// Compound atomic action undone in reverse order and redone in forward order.
+    Batch(Vec<HistoryEntry>),
 }
 
 impl From<PixelDelta> for HistoryEntry {
@@ -130,6 +138,7 @@ impl HistoryStack {
             | HistoryEntry::InsertFrame { .. }
             | HistoryEntry::DeleteFrame { .. }
             | HistoryEntry::ReplaceCel { .. } => false,
+            HistoryEntry::Batch(items) => items.is_empty(),
         };
         if is_noop {
             return;
@@ -166,6 +175,16 @@ impl HistoryStack {
         let entry = self.redo_stack.pop()?;
         self.undo_stack.push(entry.clone());
         Some(entry)
+    }
+
+    #[must_use]
+    pub fn undo_entries(&self) -> &[HistoryEntry] {
+        &self.undo_stack
+    }
+
+    #[must_use]
+    pub fn redo_entries(&self) -> &[HistoryEntry] {
+        &self.redo_stack
     }
 }
 

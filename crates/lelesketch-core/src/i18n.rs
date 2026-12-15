@@ -43,6 +43,16 @@ impl Language {
             (Self::PtBr, BlendMode::Overlay) => "Sobrepor",
             (Self::En, BlendMode::Add) => "Add",
             (Self::PtBr, BlendMode::Add) => "Adicionar",
+            (Self::En, BlendMode::Darken) => "Darken",
+            (Self::PtBr, BlendMode::Darken) => "Escurecer",
+            (Self::En, BlendMode::Lighten) => "Lighten",
+            (Self::PtBr, BlendMode::Lighten) => "Clarear",
+            (Self::En, BlendMode::ColorDodge) => "Color Dodge",
+            (Self::PtBr, BlendMode::ColorDodge) => "Subexposição (Dodge)",
+            (Self::En, BlendMode::SoftLight) => "Soft Light",
+            (Self::PtBr, BlendMode::SoftLight) => "Luz Suave",
+            (Self::En, BlendMode::Difference) => "Difference",
+            (Self::PtBr, BlendMode::Difference) => "Diferença",
         }
     }
 
@@ -643,6 +653,490 @@ impl Language {
 
             (Self::En, TextKey::ResetPenDefaults) => "Reset Pen Defaults",
             (Self::PtBr, TextKey::ResetPenDefaults) => "Restaurar Caneta",
+
+            (Self::En, TextKey::MagicWand) => "Magic Wand",
+            (Self::PtBr, TextKey::MagicWand) => "Varinha Mágica",
+
+            (Self::En, TextKey::Contiguous) => "Contiguous",
+            (Self::PtBr, TextKey::Contiguous) => "Contíguo",
+
+            (Self::En, TextKey::AllLayers) => "All Layers",
+            (Self::PtBr, TextKey::AllLayers) => "Todas Camadas",
+
+            (Self::En, TextKey::InvertSelection) => "Invert",
+            (Self::PtBr, TextKey::InvertSelection) => "Inverter",
+
+            (Self::En, TextKey::GrowSelection) => "+Grow",
+            (Self::PtBr, TextKey::GrowSelection) => "+Expandir",
+
+            (Self::En, TextKey::ShrinkSelection) => "-Shrink",
+            (Self::PtBr, TextKey::ShrinkSelection) => "-Contrair",
+
+            (Self::En, TextKey::FeatherSelection) => "Feather",
+            (Self::PtBr, TextKey::FeatherSelection) => "Suavizar",
+
+            (Self::En, TextKey::AlphaToSelection) => "Alpha -> Sel",
+            (Self::PtBr, TextKey::AlphaToSelection) => "Alfa -> Sel.",
+
+            (Self::En, TextKey::Perspective) => "Perspective",
+            (Self::PtBr, TextKey::Perspective) => "Perspectiva",
+
+            (Self::En, TextKey::CenterOnCanvas) => "Center",
+            (Self::PtBr, TextKey::CenterOnCanvas) => "Centralizar",
+
+            (Self::En, TextKey::FitToCanvas) => "Fit Canvas",
+            (Self::PtBr, TextKey::FitToCanvas) => "Ajustar",
+
+            (Self::En, TextKey::Smudge) => "Smudge / Blur",
+            (Self::PtBr, TextKey::Smudge) => "Borrão / Desfoque",
+
+            (Self::En, TextKey::BlurBrush) => "Blur",
+            (Self::PtBr, TextKey::BlurBrush) => "Desfoque",
+
+            (Self::En, TextKey::ShapeTool) => "Shapes",
+            (Self::PtBr, TextKey::ShapeTool) => "Formas",
+
+            (Self::En, TextKey::GradientTool) => "Gradient",
+            (Self::PtBr, TextKey::GradientTool) => "Gradiente",
+
+            (Self::En, TextKey::BrushTipLabel) => "Tip",
+            (Self::PtBr, TextKey::BrushTipLabel) => "Ponta",
+
+            (Self::En, TextKey::TipRound) => "Round",
+            (Self::PtBr, TextKey::TipRound) => "Redonda",
+
+            (Self::En, TextKey::TipCalligraphy) => "Calligraphy",
+            (Self::PtBr, TextKey::TipCalligraphy) => "Caligrafia",
+
+            (Self::En, TextKey::TipChalk) => "Chalk / Charcoal",
+            (Self::PtBr, TextKey::TipChalk) => "Giz / Carvão",
+
+            (Self::En, TextKey::TipSplatter) => "Splatter",
+            (Self::PtBr, TextKey::TipSplatter) => "Respingo",
+
+            (Self::En, TextKey::TipAngle) => "Angle",
+            (Self::PtBr, TextKey::TipAngle) => "Ângulo",
+
+            (Self::En, TextKey::TipRoundness) => "Flatness",
+            (Self::PtBr, TextKey::TipRoundness) => "Achat.",
+
+            (Self::En, TextKey::TipScatter) => "Scatter",
+            (Self::PtBr, TextKey::TipScatter) => "Dispersão",
+
+            (Self::En, TextKey::ShapeRect) => "Rect",
+            (Self::PtBr, TextKey::ShapeRect) => "Retângulo",
+
+            (Self::En, TextKey::ShapeEllipse) => "Ellipse",
+            (Self::PtBr, TextKey::ShapeEllipse) => "Elipse",
+
+            (Self::En, TextKey::ShapePolygon) => "Polygon",
+            (Self::PtBr, TextKey::ShapePolygon) => "Polígono",
+
+            (Self::En, TextKey::ShapeBezier) => "Bézier",
+            (Self::PtBr, TextKey::ShapeBezier) => "Bézier",
+
+            (Self::En, TextKey::ShapeFill) => "Fill",
+            (Self::PtBr, TextKey::ShapeFill) => "Preencher",
+
+            (Self::En, TextKey::ShapeStroke) => "Outline",
+            (Self::PtBr, TextKey::ShapeStroke) => "Contorno",
+
+            (Self::En, TextKey::GradientLinear) => "Linear",
+            (Self::PtBr, TextKey::GradientLinear) => "Linear",
+
+            (Self::En, TextKey::GradientRadial) => "Radial",
+            (Self::PtBr, TextKey::GradientRadial) => "Radial",
+
+            (Self::En, TextKey::GradientTransparent) => "To Transparent",
+            (Self::PtBr, TextKey::GradientTransparent) => "Transparente",
+
+            (Self::En, TextKey::ExpandFill) => "Expand",
+            (Self::PtBr, TextKey::ExpandFill) => "Expandir",
+
+            (Self::En, TextKey::RadialSymmetry) => "Radial",
+            (Self::PtBr, TextKey::RadialSymmetry) => "Radial",
+
+            (Self::En, TextKey::Kaleidoscope) => "Kaleidoscope",
+            (Self::PtBr, TextKey::Kaleidoscope) => "Caleidoscópio",
+
+            (Self::En, TextKey::PixelGrid) => "Pixel Grid",
+            (Self::PtBr, TextKey::PixelGrid) => "Grade Pixel",
+
+            (Self::En, TextKey::PerspectiveGuide) => "Perspective",
+            (Self::PtBr, TextKey::PerspectiveGuide) => "Perspectiva",
+
+            (Self::En, TextKey::GuidesMenu) => "Guides",
+            (Self::PtBr, TextKey::GuidesMenu) => "Guias",
+
+            (Self::En, TextKey::AddGroup) => "New Group",
+            (Self::PtBr, TextKey::AddGroup) => "Novo Grupo",
+            (Self::En, TextKey::GroupDefaultName) => "Group",
+            (Self::PtBr, TextKey::GroupDefaultName) => "Grupo",
+            (Self::En, TextKey::ClipMask) => "Clipping Mask",
+            (Self::PtBr, TextKey::ClipMask) => "Máscara de Recorte",
+            (Self::En, TextKey::PutInGroup) => "Move into Group",
+            (Self::PtBr, TextKey::PutInGroup) => "Mover para Grupo",
+            (Self::En, TextKey::RemoveFromGroup) => "Remove from Group",
+            (Self::PtBr, TextKey::RemoveFromGroup) => "Tirar do Grupo",
+            (Self::En, TextKey::RasterizeText) => "Rasterize Text",
+            (Self::PtBr, TextKey::RasterizeText) => "Rasterizar Texto",
+            (Self::En, TextKey::EditText) => "Edit Text",
+            (Self::PtBr, TextKey::EditText) => "Editar Texto",
+            (Self::En, TextKey::TextLayerHint) => {
+                "Type directly on canvas — Enter adds new line, Ctrl+Enter or Esc finishes"
+            }
+            (Self::PtBr, TextKey::TextLayerHint) => {
+                "Digite direto no canvas — Enter quebra linha, Ctrl+Enter ou Esc finaliza"
+            }
+            (Self::En, TextKey::TextLayerReadOnly) => {
+                "Text layer — switch to Text tool (T) to edit or Rasterize to paint"
+            }
+            (Self::PtBr, TextKey::TextLayerReadOnly) => {
+                "Camada de texto — use Texto (T) para editar ou Rasterize para pintar"
+            }
+            (Self::En, TextKey::TextDefaultName) => "Text",
+            (Self::PtBr, TextKey::TextDefaultName) => "Texto",
+            (Self::En, TextKey::BezierHint) => {
+                "Unlimited clicks — Backspace undoes last point, Enter finishes, Esc cancels"
+            }
+            (Self::PtBr, TextKey::BezierHint) => {
+                "Cliques ilimitados — Backspace remove o último ponto, Enter finaliza, Esc cancela"
+            }
+            (Self::En, TextKey::ConfirmEnter) => "Finish (Enter)",
+            (Self::PtBr, TextKey::ConfirmEnter) => "Finalizar (Enter)",
+            (Self::En, TextKey::SymmetryCenter) => "Symmetry Axis",
+            (Self::PtBr, TextKey::SymmetryCenter) => "Eixo de Simetria",
+            (Self::En, TextKey::ResetSymmetry) => "Reset Axis",
+            (Self::PtBr, TextKey::ResetSymmetry) => "Redefinir Eixo",
+
+            (Self::En, TextKey::FiltersMenu) => "Filters",
+            (Self::PtBr, TextKey::FiltersMenu) => "Filtros",
+            (Self::En, TextKey::FilterHsl) => "Hue / Saturation / Lightness...",
+            (Self::PtBr, TextKey::FilterHsl) => "Matiz / Saturação / Luminosidade...",
+            (Self::En, TextKey::FilterBrightnessContrast) => "Brightness / Contrast...",
+            (Self::PtBr, TextKey::FilterBrightnessContrast) => "Brilho / Contraste...",
+            (Self::En, TextKey::FilterGaussianBlur) => "Gaussian Blur...",
+            (Self::PtBr, TextKey::FilterGaussianBlur) => "Desfoque Gaussiano...",
+            (Self::En, TextKey::FilterInvert) => "Invert Colors",
+            (Self::PtBr, TextKey::FilterInvert) => "Inverter Cores",
+            (Self::En, TextKey::FilterAutoOutline) => "Auto Outline...",
+            (Self::PtBr, TextKey::FilterAutoOutline) => "Contorno Automático...",
+            (Self::En, TextKey::Hue) => "Hue",
+            (Self::PtBr, TextKey::Hue) => "Matiz",
+            (Self::En, TextKey::Saturation) => "Saturation",
+            (Self::PtBr, TextKey::Saturation) => "Saturação",
+            (Self::En, TextKey::Lightness) => "Lightness",
+            (Self::PtBr, TextKey::Lightness) => "Luminosidade",
+            (Self::En, TextKey::Brightness) => "Brightness",
+            (Self::PtBr, TextKey::Brightness) => "Brilho",
+            (Self::En, TextKey::Contrast) => "Contrast",
+            (Self::PtBr, TextKey::Contrast) => "Contraste",
+            (Self::En, TextKey::BlurRadius) => "Radius",
+            (Self::PtBr, TextKey::BlurRadius) => "Raio",
+            (Self::En, TextKey::OutlineWidth) => "Outline Width",
+            (Self::PtBr, TextKey::OutlineWidth) => "Espessura",
+            (Self::En, TextKey::OutlineColor) => "Outline Color",
+            (Self::PtBr, TextKey::OutlineColor) => "Cor do Contorno",
+
+            (Self::En, TextKey::HintMove) => {
+                "Move / Transform (V): drag selection, scale edges/corners (Shift locks ratio), Ctrl+Drag corner for perspective"
+            }
+            (Self::PtBr, TextKey::HintMove) => {
+                "Mover / Transformar (V): arraste a seleção, escale bordas/cantos (Shift trava proporção) ou Ctrl+Canto para perspectiva"
+            }
+            (Self::En, TextKey::HintRectSelect) => {
+                "Rectangle Select (M): drag to select a rectangular region"
+            }
+            (Self::PtBr, TextKey::HintRectSelect) => {
+                "Seleção Retangular (M): arraste para selecionar uma região retangular"
+            }
+            (Self::En, TextKey::HintLasso) => {
+                "Freehand Lasso (L): draw a custom outline to select pixels inside it"
+            }
+            (Self::PtBr, TextKey::HintLasso) => {
+                "Laço Livre (L): desenhe um contorno livre para selecionar a área interna"
+            }
+            (Self::En, TextKey::HintMagicWand) => {
+                "Magic Wand (W): click to select areas of similar color (adjust Tolerance & All Layers above)"
+            }
+            (Self::PtBr, TextKey::HintMagicWand) => {
+                "Varinha Mágica (W): clique para selecionar cores parecidas (ajuste Tolerância e Todas Camadas acima)"
+            }
+            (Self::En, TextKey::HintBrush) => {
+                "Brush (B): paint freehand strokes with stabilizer, pressure curve and textured brush tips"
+            }
+            (Self::PtBr, TextKey::HintBrush) => {
+                "Pincel (B): desenhe traços livres com estabilizador, pressão da caneta e pontas texturizadas"
+            }
+            (Self::En, TextKey::HintSmudge) => {
+                "Smudge / Blur (N): blend colors smoothly across strokes or soften sharp edges"
+            }
+            (Self::PtBr, TextKey::HintSmudge) => {
+                "Borrar / Desfocar (N): misture cores existentes no desenho ou suavize bordas"
+            }
+            (Self::En, TextKey::HintEraser) => {
+                "Eraser (E): erase pixels back to transparency on the active layer"
+            }
+            (Self::PtBr, TextKey::HintEraser) => {
+                "Borracha (E): apaga pixels da camada ativa deixando transparente"
+            }
+            (Self::En, TextKey::HintBucket) => {
+                "Paint Bucket (F): fill regions with solid color (supports Expand to prevent white fringes)"
+            }
+            (Self::PtBr, TextKey::HintBucket) => {
+                "Balde de Tinta (F): preenche áreas com cor sólida (Expandir fecha bordas suaves)"
+            }
+            (Self::En, TextKey::HintGradient) => {
+                "Gradient (G): drag across canvas for smooth Linear or Radial color transitions"
+            }
+            (Self::PtBr, TextKey::HintGradient) => {
+                "Degradê (G): arraste no canvas para criar transições suaves Linear ou Radial"
+            }
+            (Self::En, TextKey::HintShape) => {
+                "Shapes (U): Rect, Ellipse, Polygon, or Pen/Bézier (click = corner, drag = curve, Alt = break handle, click 1st point = close, Enter = commit)"
+            }
+            (Self::PtBr, TextKey::HintShape) => {
+                "Formas (U): Retângulo, Elipse, Polígono ou Caneta/Bézier (clique = reto, arraste = curva, Alt = quebrar alça, clicar no 1º ponto = fechar, Enter = confirmar)"
+            }
+            (Self::En, TextKey::HintRuler) => {
+                "Line / Ruler: drag straight lines cleanly, or snap automatically to Perspective vanishing points"
+            }
+            (Self::PtBr, TextKey::HintRuler) => {
+                "Linha / Régua: trace linhas perfeitamente retas ou alinhe aos pontos de fuga de Perspectiva"
+            }
+            (Self::En, TextKey::HintEyedropper) => {
+                "Eyedropper (I): sample any visible color on the canvas (quick shortcut: Ctrl/Alt+Click)"
+            }
+            (Self::PtBr, TextKey::HintEyedropper) => {
+                "Conta-gotas (I): captura qualquer cor visível no canvas (atalho rápido: Ctrl/Alt+Clique)"
+            }
+            (Self::En, TextKey::HintTextTool) => {
+                "Text Tool (T): click anywhere to create an editable Text layer and type directly on canvas"
+            }
+            (Self::PtBr, TextKey::HintTextTool) => {
+                "Ferramenta Texto (T): clique no canvas para criar uma camada de Texto e digitar direto na tela"
+            }
+            (Self::En, TextKey::HintAlphaLock) => {
+                "Alpha Lock: locks transparent pixels so you only color inside existing artwork"
+            }
+            (Self::PtBr, TextKey::HintAlphaLock) => {
+                "Travar Alfa: bloqueia áreas transparentes para você sombrear ou pintar só dentro do desenho"
+            }
+            (Self::En, TextKey::HintContentLock) => {
+                "Content Lock: locks the whole layer against painting, erasing or moving"
+            }
+            (Self::PtBr, TextKey::HintContentLock) => {
+                "Travar Conteúdo: protege a camada inteira contra pintura, borracha e alterações"
+            }
+            (Self::En, TextKey::HintClipMask) => {
+                "Clipping Mask: clips this layer's visibility strictly to the opaque pixels of the layer below"
+            }
+            (Self::PtBr, TextKey::HintClipMask) => {
+                "Máscara de Recorte: recorta esta camada para aparecer apenas dentro da camada logo abaixo"
+            }
+            (Self::En, TextKey::HintGroup) => {
+                "Create a Layer Group folder to organize layers, toggle visibility and blend them together"
+            }
+            (Self::PtBr, TextKey::HintGroup) => {
+                "Cria uma Pasta/Grupo para organizar camadas e controlar opacidade, visibilidade e blend juntas"
+            }
+            (Self::En, TextKey::HintMirrorX) => {
+                "Horizontal Mirror symmetry (drag the cyan circle handle on canvas to reposition the axis)"
+            }
+            (Self::PtBr, TextKey::HintMirrorX) => {
+                "Simetria Espelho Horizontal (arraste o círculo azul no canvas para mover o eixo)"
+            }
+            (Self::En, TextKey::HintMirrorY) => {
+                "Vertical Mirror symmetry (drag the cyan circle handle on canvas to reposition the axis)"
+            }
+            (Self::PtBr, TextKey::HintMirrorY) => {
+                "Simetria Espelho Vertical (arraste o círculo azul no canvas para mover o eixo)"
+            }
+            (Self::En, TextKey::HintGuides) => {
+                "Open Symmetry axis position/reset, Radial/Kaleidoscope, Pixel Grid and Perspective guides"
+            }
+            (Self::PtBr, TextKey::HintGuides) => {
+                "Abrir opções de posição/redefinir eixo de Simetria, Radial, Grade Pixel e Perspectiva"
+            }
+            (Self::En, TextKey::HintFilters) => {
+                "Apply live-preview Hue/Saturation, Brightness/Contrast, Blur, Invert or Auto Outline filters"
+            }
+            (Self::PtBr, TextKey::HintFilters) => {
+                "Aplicar Matiz/Saturação, Brilho/Contraste, Desfoque, Inverter ou Contorno com prévia ao vivo"
+            }
+            (Self::En, TextKey::HintClearLayer) => "Clear all pixels from the current cel (Delete)",
+            (Self::PtBr, TextKey::HintClearLayer) => {
+                "Limpa todo o conteúdo da célula/camada atual (Delete)"
+            }
+            (Self::En, TextKey::HintStabilizer) => {
+                "Stroke Stabilizer: smooths hand jitter for cleaner lineart (0% = raw, higher = smoother)"
+            }
+            (Self::PtBr, TextKey::HintStabilizer) => {
+                "Estabilizador: suaviza tremores da mão para lineart mais limpa (maior = traço mais estável)"
+            }
+            (Self::En, TextKey::HintPressure) => {
+                "Pressure source: choose Stylus Pen, Stroke Velocity, Auto or Off"
+            }
+            (Self::PtBr, TextKey::HintPressure) => {
+                "Fonte de pressão: escolha Caneta Digitalizadora, Velocidade, Automático ou Desligada"
+            }
+            (Self::En, TextKey::HintBlendMode) => {
+                "Layer Blend Mode: changes how this layer's colors combine with layers underneath"
+            }
+            (Self::PtBr, TextKey::HintBlendMode) => {
+                "Modo de Mesclagem: define como as cores desta camada reagem com as camadas abaixo"
+            }
+            (Self::En, TextKey::HintOnionSkin) => {
+                "Onion Skin: shows translucent ghosts of the previous and next animation frames"
+            }
+            (Self::PtBr, TextKey::HintOnionSkin) => {
+                "Papel Cebola: exibe fantasmas translúcidos do quadro anterior e do próximo na animação"
+            }
+            (Self::En, TextKey::HintAddLayer) => {
+                "Create a new empty raster layer above the active layer"
+            }
+            (Self::PtBr, TextKey::HintAddLayer) => {
+                "Cria uma nova camada de desenho vazia acima da camada selecionada"
+            }
+            (Self::En, TextKey::HintAddTextLayer) => {
+                "Switch to Text tool (T) to type directly on a dedicated editable Text layer"
+            }
+            (Self::PtBr, TextKey::HintAddTextLayer) => {
+                "Ativa a ferramenta Texto (T) para digitar direto no canvas em uma camada própria de Texto"
+            }
+            (Self::En, TextKey::HintSwapColors) => "Swap Foreground and Background colors (X)",
+            (Self::PtBr, TextKey::HintSwapColors) => "Inverte a cor principal e secundária (X)",
+
+            (Self::En, TextKey::BrushOptionsLabel) => "Options",
+            (Self::PtBr, TextKey::BrushOptionsLabel) => "Opções",
+            (Self::En, TextKey::RefineLabel) => "Refine",
+            (Self::PtBr, TextKey::RefineLabel) => "Refinar",
+            (Self::En, TextKey::OutlinePixelated) => "Pixelated (No Halftones)",
+            (Self::PtBr, TextKey::OutlinePixelated) => "Pixelado (Sem Meio-tom)",
+            (Self::En, TextKey::OutlinePosLabel) => "Position",
+            (Self::PtBr, TextKey::OutlinePosLabel) => "Posição",
+            (Self::En, TextKey::OutlineOutside) => "Outside",
+            (Self::PtBr, TextKey::OutlineOutside) => "Externo",
+            (Self::En, TextKey::OutlineCenter) => "Center",
+            (Self::PtBr, TextKey::OutlineCenter) => "Centralizado",
+            (Self::En, TextKey::OutlineInside) => "Inside",
+            (Self::PtBr, TextKey::OutlineInside) => "Interno",
+            (Self::En, TextKey::ClosedPath) => "Close Path",
+            (Self::PtBr, TextKey::ClosedPath) => "Fechar Caminho",
+
+            // Phase 4: Viewport Rotation & Mirror View
+            (Self::En, TextKey::MirrorView) => "Mirror View",
+            (Self::PtBr, TextKey::MirrorView) => "Espelhar Visualização",
+            (Self::En, TextKey::HintMirrorView) => {
+                "Flip the canvas view horizontally without changing pixels"
+            }
+            (Self::PtBr, TextKey::HintMirrorView) => {
+                "Espelha a visualização da tela horizontalmente sem alterar os pixels"
+            }
+            (Self::En, TextKey::ViewAngle) => "Angle",
+            (Self::PtBr, TextKey::ViewAngle) => "Ângulo",
+            (Self::En, TextKey::ResetRotation) => "Reset Rotation",
+            (Self::PtBr, TextKey::ResetRotation) => "Zerar Rotação",
+            (Self::En, TextKey::HintRotateView) => {
+                "Rotate view (Shift+Middle-Drag or R+Drag). Click to reset to 0°"
+            }
+            (Self::PtBr, TextKey::HintRotateView) => {
+                "Girar visualização (Shift+Botão do Meio ou R+Arrastar). Clique para zerar"
+            }
+
+            // Phase 4: Multi-Document Tabs
+            (Self::En, TextKey::NewTab) => "New Tab",
+            (Self::PtBr, TextKey::NewTab) => "Nova Aba",
+            (Self::En, TextKey::CloseTab) => "Close Tab",
+            (Self::PtBr, TextKey::CloseTab) => "Fechar Aba",
+            (Self::En, TextKey::UntitledTab) => "Untitled",
+            (Self::PtBr, TextKey::UntitledTab) => "Sem título",
+
+            // Phase 4: Reference Image Panel
+            (Self::En, TextKey::ReferencePanel) => "Reference Image",
+            (Self::PtBr, TextKey::ReferencePanel) => "Imagem de Referência",
+            (Self::En, TextKey::LoadReference) => "Load Image",
+            (Self::PtBr, TextKey::LoadReference) => "Abrir Imagem",
+            (Self::En, TextKey::PasteReference) => "Paste",
+            (Self::PtBr, TextKey::PasteReference) => "Colar",
+            (Self::En, TextKey::ClearReference) => "Clear",
+            (Self::PtBr, TextKey::ClearReference) => "Limpar",
+            (Self::En, TextKey::ResetRefView) => "Reset",
+            (Self::PtBr, TextKey::ResetRefView) => "Ajustar",
+            (Self::En, TextKey::RefGrayscale) => "Grayscale",
+            (Self::PtBr, TextKey::RefGrayscale) => "Escala de Cinza",
+            (Self::En, TextKey::RefPickHint) => {
+                "Drag to pan · Scroll to zoom · Alt+Click or Right-Click picks color"
+            }
+            (Self::PtBr, TextKey::RefPickHint) => {
+                "Arraste para mover · Roda para zoom · Alt+Clique ou Botão Direito captura a cor"
+            }
+            (Self::En, TextKey::ShowReferencePanel) => "Reference Panel",
+            (Self::PtBr, TextKey::ShowReferencePanel) => "Painel de Referência",
+
+            // Phase 4: Visual History Panel
+            (Self::En, TextKey::HistoryPanel) => "History",
+            (Self::PtBr, TextKey::HistoryPanel) => "Histórico",
+            (Self::En, TextKey::InitialState) => "Initial State",
+            (Self::PtBr, TextKey::InitialState) => "Estado Inicial",
+            (Self::En, TextKey::ShowHistoryPanel) => "History Panel",
+            (Self::PtBr, TextKey::ShowHistoryPanel) => "Painel de Histórico",
+            (Self::En, TextKey::HistoryJumpHint) => "Click any step to jump to that state",
+            (Self::PtBr, TextKey::HistoryJumpHint) => {
+                "Clique em qualquer etapa para voltar ou avançar até ela"
+            }
+
+            // Phase 4: Palette Manager
+            (Self::En, TextKey::PaletteMenu) => "Palette",
+            (Self::PtBr, TextKey::PaletteMenu) => "Paleta",
+            (Self::En, TextKey::ImportPalette) => "Import (.hex / .gpl)...",
+            (Self::PtBr, TextKey::ImportPalette) => "Importar (.hex / .gpl)...",
+            (Self::En, TextKey::ExportPaletteHex) => "Export .hex...",
+            (Self::PtBr, TextKey::ExportPaletteHex) => "Exportar .hex...",
+            (Self::En, TextKey::ExportPaletteGpl) => "Export .gpl...",
+            (Self::PtBr, TextKey::ExportPaletteGpl) => "Exportar .gpl...",
+            (Self::En, TextKey::ExtractPalette) => "Extract from Canvas",
+            (Self::PtBr, TextKey::ExtractPalette) => "Extrair da Tela",
+
+            // Phase 4: Autosave & Crash Recovery
+            (Self::En, TextKey::RecoveryTitle) => "Recover Unsaved Session?",
+            (Self::PtBr, TextKey::RecoveryTitle) => "Recuperar Sessão Anterior?",
+            (Self::En, TextKey::RecoveryBody) => {
+                "An automatic recovery snapshot was found from a previous session that did not close cleanly."
+            }
+            (Self::PtBr, TextKey::RecoveryBody) => {
+                "Foi encontrado um backup automático de uma sessão anterior que não foi fechada normalmente."
+            }
+            (Self::En, TextKey::RestoreSession) => "Restore",
+            (Self::PtBr, TextKey::RestoreSession) => "Restaurar",
+            (Self::En, TextKey::DiscardRecovery) => "Discard",
+            (Self::PtBr, TextKey::DiscardRecovery) => "Descartar",
+            (Self::En, TextKey::AutosaveNotice) => "Autosave restored",
+            (Self::PtBr, TextKey::AutosaveNotice) => "Backup automático restaurado",
+
+            // Text font & Reference window polish
+            (Self::En, TextKey::FontFamily) => "Font",
+            (Self::PtBr, TextKey::FontFamily) => "Fonte",
+            (Self::En, TextKey::DefaultFont) => "Default",
+            (Self::PtBr, TextKey::DefaultFont) => "Padrão",
+            (Self::En, TextKey::LoadFont) => "Load .ttf / .otf...",
+            (Self::PtBr, TextKey::LoadFont) => "Carregar .ttf / .otf...",
+            (Self::En, TextKey::RefWindowOpacity) => "Window",
+            (Self::PtBr, TextKey::RefWindowOpacity) => "Janela",
+            (Self::En, TextKey::RefPickColor) => "Eyedropper",
+            (Self::PtBr, TextKey::RefPickColor) => "Conta-gotas",
+            (Self::En, TextKey::PresetCalligraphy) => "Calligraphy",
+            (Self::PtBr, TextKey::PresetCalligraphy) => "Caligrafia",
+            (Self::En, TextKey::PresetCharcoal) => "Charcoal",
+            (Self::PtBr, TextKey::PresetCharcoal) => "Carvão",
+            (Self::En, TextKey::PresetFineliner) => "Fineliner",
+            (Self::PtBr, TextKey::PresetFineliner) => "Caneta Fina",
+            (Self::En, TextKey::PresetPixel) => "Pixel Pen",
+            (Self::PtBr, TextKey::PresetPixel) => "Caneta Pixel",
+            (Self::En, TextKey::PressureMenu) => "Pressure",
+            (Self::PtBr, TextKey::PressureMenu) => "Pressão",
+            (Self::En, TextKey::SearchFontHint) => "Search font...",
+            (Self::PtBr, TextKey::SearchFontHint) => "Pesquisar fonte...",
         }
     }
 }
@@ -835,6 +1329,150 @@ pub enum TextKey {
     PressureRaw,
     PressureApplied,
     ResetPenDefaults,
+    MagicWand,
+    Contiguous,
+    AllLayers,
+    InvertSelection,
+    GrowSelection,
+    ShrinkSelection,
+    FeatherSelection,
+    AlphaToSelection,
+    Perspective,
+    CenterOnCanvas,
+    FitToCanvas,
+    Smudge,
+    BlurBrush,
+    ShapeTool,
+    GradientTool,
+    BrushTipLabel,
+    TipRound,
+    TipCalligraphy,
+    TipChalk,
+    TipSplatter,
+    TipAngle,
+    TipRoundness,
+    TipScatter,
+    ShapeRect,
+    ShapeEllipse,
+    ShapePolygon,
+    ShapeBezier,
+    ShapeFill,
+    ShapeStroke,
+    GradientLinear,
+    GradientRadial,
+    GradientTransparent,
+    ExpandFill,
+    RadialSymmetry,
+    Kaleidoscope,
+    PixelGrid,
+    PerspectiveGuide,
+    GuidesMenu,
+    AddGroup,
+    GroupDefaultName,
+    ClipMask,
+    PutInGroup,
+    RemoveFromGroup,
+    RasterizeText,
+    EditText,
+    TextLayerHint,
+    TextLayerReadOnly,
+    TextDefaultName,
+    BezierHint,
+    ConfirmEnter,
+    SymmetryCenter,
+    ResetSymmetry,
+    FiltersMenu,
+    FilterHsl,
+    FilterBrightnessContrast,
+    FilterGaussianBlur,
+    FilterInvert,
+    FilterAutoOutline,
+    Hue,
+    Saturation,
+    Lightness,
+    Brightness,
+    Contrast,
+    BlurRadius,
+    OutlineWidth,
+    OutlineColor,
+    HintMove,
+    HintRectSelect,
+    HintLasso,
+    HintMagicWand,
+    HintBrush,
+    HintSmudge,
+    HintEraser,
+    HintBucket,
+    HintGradient,
+    HintShape,
+    HintRuler,
+    HintEyedropper,
+    HintTextTool,
+    HintAlphaLock,
+    HintContentLock,
+    HintClipMask,
+    HintGroup,
+    HintMirrorX,
+    HintMirrorY,
+    HintGuides,
+    HintFilters,
+    HintClearLayer,
+    HintStabilizer,
+    HintPressure,
+    HintBlendMode,
+    HintOnionSkin,
+    HintAddLayer,
+    HintAddTextLayer,
+    HintSwapColors,
+    BrushOptionsLabel,
+    RefineLabel,
+    OutlinePixelated,
+    OutlinePosLabel,
+    OutlineOutside,
+    OutlineCenter,
+    OutlineInside,
+    ClosedPath,
+    MirrorView,
+    HintMirrorView,
+    ViewAngle,
+    ResetRotation,
+    HintRotateView,
+    NewTab,
+    CloseTab,
+    UntitledTab,
+    ReferencePanel,
+    LoadReference,
+    PasteReference,
+    ClearReference,
+    ResetRefView,
+    RefGrayscale,
+    RefPickHint,
+    ShowReferencePanel,
+    HistoryPanel,
+    InitialState,
+    ShowHistoryPanel,
+    HistoryJumpHint,
+    PaletteMenu,
+    ImportPalette,
+    ExportPaletteHex,
+    ExportPaletteGpl,
+    ExtractPalette,
+    RecoveryTitle,
+    RecoveryBody,
+    RestoreSession,
+    DiscardRecovery,
+    AutosaveNotice,
+    FontFamily,
+    DefaultFont,
+    LoadFont,
+    RefWindowOpacity,
+    RefPickColor,
+    PresetCalligraphy,
+    PresetCharcoal,
+    PresetFineliner,
+    PresetPixel,
+    PressureMenu,
+    SearchFontHint,
 }
 
 #[cfg(test)]

@@ -497,12 +497,14 @@ impl LelesketchApp {
                 && let Some(pos) = pad_resp.interact_pointer_pos()
                 && pad_rect.contains(pos)
             {
-                let touch_force = ui.input(|i| {
-                    i.raw.events.iter().rev().find_map(|ev| match ev {
-                        egui::Event::Touch { force: Some(f), .. } => Some(*f),
-                        _ => None,
+                let touch_force = ui
+                    .input(|i| {
+                        i.raw.events.iter().rev().find_map(|ev| match ev {
+                            egui::Event::Touch { force: Some(f), .. } => Some(*f),
+                            _ => None,
+                        })
                     })
-                });
+                    .or_else(|| self.stylus_monitor.recent_pressure());
                 let speed = pad_resp.drag_delta().length() / ui.input(|i| i.stable_dt).max(0.004);
                 let vel_p = (1.0 - (speed / 1800.0).clamp(0.0, 0.78)).clamp(0.20, 1.0);
                 let raw = match self.brush.pressure_mode {

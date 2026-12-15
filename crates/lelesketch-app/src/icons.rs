@@ -13,9 +13,13 @@ pub enum IconKind {
     Move,
     RectSelect,
     Lasso,
+    MagicWand,
     Brush,
+    Smudge,
     Eraser,
     Bucket,
+    Gradient,
+    Shape,
     Ruler,
     Eyedropper,
     Text,
@@ -32,6 +36,8 @@ pub enum IconKind {
     MergeDown,
     Lock,
     AlphaLock,
+    Folder,
+    ClipMask,
     EyeOpen,
     EyeClosed,
     Play,
@@ -40,6 +46,10 @@ pub enum IconKind {
     NextFrame,
     OnionSkin,
     Settings,
+    FlipView,
+    RotateReset,
+    History,
+    Reference,
 }
 
 /// Draws a compact square icon button with flat studio chrome.
@@ -153,6 +163,44 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 stroke,
             );
         }
+        IconKind::MagicWand => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.34, c.y + h * 0.34),
+                    Pos2::new(c.x + w * 0.08, c.y - h * 0.08),
+                ],
+                Stroke::new(2.0, color),
+            );
+            let tip = Pos2::new(c.x + w * 0.18, c.y - h * 0.18);
+            painter.line_segment(
+                [
+                    tip - Vec2::new(w * 0.18, 0.0),
+                    tip + Vec2::new(w * 0.18, 0.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    tip - Vec2::new(0.0, h * 0.18),
+                    tip + Vec2::new(0.0, h * 0.18),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    tip - Vec2::new(w * 0.12, h * 0.12),
+                    tip + Vec2::new(w * 0.12, h * 0.12),
+                ],
+                Stroke::new(1.1, color),
+            );
+            painter.line_segment(
+                [
+                    tip + Vec2::new(-w * 0.12, h * 0.12),
+                    tip + Vec2::new(w * 0.12, -h * 0.12),
+                ],
+                Stroke::new(1.1, color),
+            );
+        }
         IconKind::MergeDown => {
             painter.line_segment(
                 [
@@ -213,6 +261,47 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 Pos2::new(p_ferrule.x + w * 0.10, p_ferrule.y + h * 0.08),
             ];
             painter.add(egui::Shape::convex_polygon(nib, color, Stroke::NONE));
+        }
+        IconKind::Smudge => {
+            painter.circle_stroke(Pos2::new(c.x - w * 0.14, c.y + h * 0.12), w * 0.16, stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - w * 0.04, c.y - h * 0.02),
+                    Pos2::new(c.x + w * 0.34, c.y - h * 0.28),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + w * 0.02, c.y + h * 0.12),
+                    Pos2::new(c.x + w * 0.34, c.y - h * 0.10),
+                ],
+                Stroke::new(1.1, color),
+            );
+        }
+        IconKind::Gradient => {
+            let r = rect.shrink(w * 0.16);
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(
+                Rect::from_min_max(r.min, Pos2::new(r.center().x, r.bottom())),
+                0.0,
+                color,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(r.center().x + w * 0.12, r.top() + 2.0),
+                    Pos2::new(r.center().x + w * 0.12, r.bottom() - 2.0),
+                ],
+                Stroke::new(1.0, color),
+            );
+        }
+        IconKind::Shape => {
+            let r = Rect::from_min_size(
+                Pos2::new(c.x - w * 0.34, c.y - h * 0.34),
+                Vec2::splat(w * 0.44),
+            );
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.circle_stroke(Pos2::new(c.x + w * 0.14, c.y + h * 0.14), w * 0.22, stroke);
         }
         IconKind::Eraser => {
             let body = vec![
@@ -525,6 +614,33 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
             );
             painter.circle_stroke(Pos2::new(c.x + w * 0.12, c.y), w * 0.24, stroke);
         }
+        IconKind::Folder => {
+            let folder_body = Rect::from_min_max(
+                Pos2::new(c.x - w * 0.36, c.y - h * 0.22),
+                Pos2::new(c.x + w * 0.36, c.y + h * 0.30),
+            );
+            let tab = Rect::from_min_max(
+                Pos2::new(c.x - w * 0.36, c.y - h * 0.34),
+                Pos2::new(c.x - w * 0.02, c.y - h * 0.22),
+            );
+            painter.rect_filled(tab, 1.5, color);
+            painter.rect_stroke(folder_body, 1.5, stroke, egui::StrokeKind::Middle);
+        }
+        IconKind::ClipMask => {
+            // Down-right clip arrow next to stacked square
+            let sq = Rect::from_min_max(
+                Pos2::new(c.x + w * 0.04, c.y - h * 0.30),
+                Pos2::new(c.x + w * 0.36, c.y + h * 0.14),
+            );
+            painter.rect_stroke(sq, 1.0, stroke, egui::StrokeKind::Middle);
+            let p0 = Pos2::new(c.x - w * 0.34, c.y - h * 0.10);
+            let p1 = Pos2::new(c.x - w * 0.34, c.y + h * 0.28);
+            let p2 = Pos2::new(c.x + w * 0.10, c.y + h * 0.28);
+            painter.line_segment([p0, p1], stroke);
+            painter.line_segment([p1, p2], stroke);
+            painter.line_segment([p2, p2 - Vec2::new(w * 0.14, h * 0.12)], stroke);
+            painter.line_segment([p2, p2 + Vec2::new(-w * 0.14, h * 0.12)], stroke);
+        }
         IconKind::Settings => {
             painter.circle_stroke(c, w * 0.24, stroke);
             painter.circle_filled(c, w * 0.08, color);
@@ -533,6 +649,64 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: IconKind, color: Co
                 let dir = Vec2::new(a.cos(), a.sin());
                 painter.line_segment([c + dir * (w * 0.25), c + dir * (w * 0.40)], stroke);
             }
+        }
+        IconKind::FlipView => {
+            // Left outline triangle & right filled triangle across a vertical axis
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - h * 0.34),
+                    Pos2::new(c.x, c.y + h * 0.34),
+                ],
+                stroke,
+            );
+            let left = vec![
+                Pos2::new(c.x - w * 0.36, c.y + h * 0.24),
+                Pos2::new(c.x - w * 0.08, c.y - h * 0.24),
+                Pos2::new(c.x - w * 0.08, c.y + h * 0.24),
+            ];
+            painter.add(egui::Shape::closed_line(left, stroke));
+            let right = vec![
+                Pos2::new(c.x + w * 0.08, c.y - h * 0.24),
+                Pos2::new(c.x + w * 0.36, c.y + h * 0.24),
+                Pos2::new(c.x + w * 0.08, c.y + h * 0.24),
+            ];
+            painter.add(egui::Shape::convex_polygon(right, color, Stroke::NONE));
+        }
+        IconKind::RotateReset => {
+            // Circular CCW arc + arrowhead
+            let r = w * 0.28;
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = -0.35 + (i as f32 / 16.0) * std::f32::consts::TAU * 0.72;
+                    Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r)
+                })
+                .collect();
+            if let Some(&tip) = pts.last() {
+                painter.add(egui::Shape::line(pts, stroke));
+                painter.line_segment([tip, tip + Vec2::new(w * 0.14, -h * 0.06)], stroke);
+                painter.line_segment([tip, tip + Vec2::new(w * 0.02, h * 0.14)], stroke);
+            }
+        }
+        IconKind::History => {
+            // Clock / time-travel dial with reverse arc
+            let r = w * 0.30;
+            painter.circle_stroke(c, r, stroke);
+            painter.line_segment([c, Pos2::new(c.x, c.y - r * 0.55)], stroke);
+            painter.line_segment([c, Pos2::new(c.x + r * 0.45, c.y + r * 0.20)], stroke);
+        }
+        IconKind::Reference => {
+            // Picture frame with tiny mountain/sun icon
+            let fr = Rect::from_center_size(c, Vec2::new(w * 0.68, h * 0.56));
+            painter.rect_stroke(fr, 1.5, stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(Pos2::new(c.x - w * 0.16, c.y - h * 0.08), w * 0.07, color);
+            let mtn = vec![
+                Pos2::new(fr.left() + 2.0, fr.bottom() - 2.0),
+                Pos2::new(c.x - w * 0.04, c.y - h * 0.04),
+                Pos2::new(c.x + w * 0.08, c.y + h * 0.10),
+                Pos2::new(c.x + w * 0.18, c.y - h * 0.08),
+                Pos2::new(fr.right() - 2.0, fr.bottom() - 2.0),
+            ];
+            painter.add(egui::Shape::line(mtn, stroke));
         }
     }
 }

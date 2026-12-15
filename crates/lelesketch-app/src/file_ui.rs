@@ -10,9 +10,9 @@ use lelesketch_core::{
     export_png_sequence, export_png_to_file, load_project_from_file, save_project_to_file,
 };
 
+use crate::LelesketchApp;
 use crate::audio_player::decode_audio_file;
 use crate::theme::{ACCENT_BLUE, BG_PANEL, BG_PANEL_DARK, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY};
-use crate::{LelesketchApp, PendingDiscardAction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ExportFormat {
@@ -162,15 +162,14 @@ pub(crate) fn is_ffmpeg_available() -> bool {
 
 impl LelesketchApp {
     pub(crate) fn render_file_menu(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         ui.menu_button(self.t(TextKey::FileMenu), |ui| {
             if ui.button(self.t(TextKey::NewProject)).clicked() {
                 ui.close();
-                self.run_or_confirm_discard(&ctx, PendingDiscardAction::NewProject);
+                self.new_project_open = true;
             }
             if ui.button(self.t(TextKey::OpenProject)).clicked() {
                 ui.close();
-                self.run_or_confirm_discard(&ctx, PendingDiscardAction::OpenProjectDialog);
+                self.open_project_dialog();
             }
             if ui.button(self.t(TextKey::SaveProject)).clicked() {
                 ui.close();
@@ -211,18 +210,11 @@ impl LelesketchApp {
     pub(crate) fn load_project_from_path(&mut self, path: &std::path::Path) {
         match load_project_from_file(path) {
             Ok(loaded) => {
-                self.commit_floating_transform();
-                self.clear_selection();
-                self.history.clear();
-                self.stop_audio_playback();
-                self.is_playing = false;
-                if loaded.audio.is_some() {
-                    self.sound_panel_open = true;
+                if self.is_current_tab_clean_untitled() {
+                    self.replace_active_tab_with_project(loaded, Some(path.to_path_buf()), false);
+                } else {
+                    self.open_new_tab_with_project(loaded, Some(path.to_path_buf()), false);
                 }
-                self.project = loaded;
-                self.current_project_path = Some(path.to_path_buf());
-                self.has_unsaved_changes = false;
-                self.invalidate_full_canvas();
                 self.status_notice = None;
             }
             Err(err) => {
@@ -534,12 +526,6 @@ impl LelesketchApp {
     }
 
     fn create_new_project_from_draft(&mut self) {
-        self.commit_floating_transform();
-        self.clear_selection();
-        self.history.clear();
-        self.stop_audio_playback();
-        self.is_playing = false;
-
         let mut project = Project::new(
             self.new_project_draft.width.clamp(16, 4096),
             self.new_project_draft.height.clamp(16, 4096),
@@ -549,13 +535,74 @@ impl LelesketchApp {
         if let Some(first) = project.layers.first_mut() {
             first.name = format!("{} 1", self.language.text(TextKey::LayerDefaultName));
         }
-        self.project = project;
-        self.current_project_path = None;
-        self.has_unsaved_changes = false;
-        self.zoom = 1.0;
-        self.pan = Vec2::ZERO;
-        self.last_tex_nearest = false;
-        self.invalidate_full_canvas();
+        if self.is_current_tab_clean_untitled() {
+            self.replace_active_tab_with_project(project, None, false);
+        } else {
+            self.open_new_tab_with_project(project, None, false);
+        }
+    }
+
+    pub(crate) fn render_recovery_modal(&mut self, ctx: &egui::Context) {
+        if !self.autosave.recovery_prompt_open {
+            return;
+        }
+        let title = self.t(TextKey::RecoveryTitle).to_owned();
+        let body = self.t(TextKey::RecoveryBody).to_owned();
+        let lbl_restore = self.t(TextKey::RestoreSession).to_owned();
+        let lbl_discard = self.t(TextKey::DiscardRecovery).to_owned();
+
+        let mut choice: Option<bool> = None;
+        egui::Window::new(title)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .default_size(Vec2::new(380.0, 120.0))
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_PANEL)
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(14)),
+            )
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(body).size(12.5).color(TEXT_PRIMARY));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(lbl_restore)
+                                .fill(ACCENT_BLUE)
+                                .min_size(Vec2::new(0.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        choice = Some(true);
+                    }
+                    if ui
+                        .add(egui::Button::new(lbl_discard).min_size(Vec2::new(0.0, 26.0)))
+                        .clicked()
+                    {
+                        choice = Some(false);
+                    }
+                });
+            });
+
+        match choice {
+            Some(true) => match self.autosave.load_recovery() {
+                Ok(loaded) => {
+                    self.replace_active_tab_with_project(loaded, None, true);
+                    self.status_notice = Some((self.t(TextKey::AutosaveNotice).to_owned(), false));
+                }
+                Err(err) => {
+                    self.autosave.clear_recovery();
+                    self.status_notice = Some((err, true));
+                }
+            },
+            Some(false) => {
+                self.autosave.clear_recovery();
+            }
+            None => {}
+        }
     }
 
     pub(crate) fn render_unsaved_changes_modal(&mut self, ctx: &egui::Context) {

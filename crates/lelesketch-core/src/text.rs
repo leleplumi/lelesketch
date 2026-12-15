@@ -1,9 +1,88 @@
 //! Anti-aliased text rasterization onto raster canvas buffers via `ab_glyph`.
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use serde::{Deserialize, Serialize};
 
 use crate::canvas::{CanvasBuffer, DirtyRect, Rgba};
 use crate::selection::SelectionMask;
+
+/// Persistent metadata for a dedicated editable text-only layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextLayerData {
+    pub text: String,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub font_size: f32,
+    pub color: Rgba,
+    #[serde(default)]
+    pub font_name: String,
+}
+
+/// Layout metrics returned by [`measure_text_box`].
+#[must_use]
+pub fn is_valid_font_bytes(bytes: &[u8]) -> bool {
+    FontRef::try_from_slice(bytes).is_ok()
+}
+
+/// Visual layout metrics returned by [`measure_text_box`] for on-canvas cursor & box display.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextLayoutMetrics {
+    pub width: f32,
+    pub height: f32,
+    pub line_height: f32,
+    pub caret_x: f32,
+    pub caret_y: f32,
+}
+
+/// Measures bounding box and trailing caret position of multi-line UTF-8 text.
+#[must_use]
+pub fn measure_text_box(font_bytes: &[u8], text: &str, font_size: f32) -> TextLayoutMetrics {
+    let clamped_size = font_size.clamp(6.0, 256.0);
+    let Some(font) = FontRef::try_from_slice(font_bytes).ok() else {
+        let lines = text.split('\n').count().max(1);
+        let lh = clamped_size * 1.2;
+        return TextLayoutMetrics {
+            width: 24.0,
+            height: lh * lines as f32,
+            line_height: lh,
+            caret_x: 0.0,
+            caret_y: lh * (lines.saturating_sub(1)) as f32,
+        };
+    };
+    let scale = PxScale::from(clamped_size);
+    let scaled = font.as_scaled(scale);
+    let line_height = (scaled.height() + scaled.line_gap().max(2.0)).max(clamped_size);
+
+    let mut max_w = 18.0f32;
+    let mut caret_x = 0.0f32;
+    let mut caret_y = 0.0f32;
+    let mut line_count = 0usize;
+
+    for (line_idx, line) in text.split('\n').enumerate() {
+        line_count += 1;
+        let mut cursor_x = 0.0f32;
+        let mut prev_id = None;
+        for ch in line.chars() {
+            let gid = font.glyph_id(ch);
+            if let Some(prev) = prev_id {
+                cursor_x += scaled.kern(prev, gid);
+            }
+            prev_id = Some(gid);
+            cursor_x += scaled.h_advance(gid);
+        }
+        max_w = max_w.max(cursor_x + 8.0);
+        caret_x = cursor_x;
+        caret_y = line_idx as f32 * line_height;
+    }
+
+    TextLayoutMetrics {
+        width: max_w,
+        height: (line_count.max(1) as f32) * line_height,
+        line_height,
+        caret_x,
+        caret_y,
+    }
+}
 
 /// Parameters for stamping anti-aliased text onto a raster cel.
 pub struct TextStamp<'a> {

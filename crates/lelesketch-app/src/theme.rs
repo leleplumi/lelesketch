@@ -68,11 +68,16 @@ pub fn apply_studio_theme(ctx: &egui::Context) {
     ctx.set_style_of(egui::Theme::Dark, style);
 }
 
-/// Renders a dark flat docker section header bar like Krita/PhotoCraft panels.
-pub fn docker_header(ui: &mut egui::Ui, title: &str) {
+/// Renders a clickable collapsible docker section header bar (`▾` / `▸`) and returns `true` when toggled.
+pub fn collapsible_docker_header(ui: &mut egui::Ui, title: &str, collapsed: &mut bool) -> bool {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, BG_PANEL_DARK);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let bg = if resp.hovered() {
+        BG_WIDGET
+    } else {
+        BG_PANEL_DARK
+    };
+    ui.painter().rect_filled(rect, 0.0, bg);
     ui.painter().line_segment(
         [
             Pos2::new(rect.left(), rect.bottom()),
@@ -80,13 +85,23 @@ pub fn docker_header(ui: &mut egui::Ui, title: &str) {
         ],
         Stroke::new(1.0, BORDER_SUBTLE),
     );
+    let arrow = if *collapsed { "▸" } else { "▾" };
     ui.painter().text(
-        Pos2::new(rect.left() + 8.0, rect.center().y),
+        Pos2::new(rect.left() + 7.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        title,
+        format!("{arrow}  {title}"),
         egui::FontId::proportional(11.5),
-        TEXT_MUTED,
+        TEXT_PRIMARY,
     );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        *collapsed = !*collapsed;
+        true
+    } else {
+        false
+    }
 }
 
 /// Renders a Krita-style flat horizontal progress scrub bar (`Label` left, `Value` right).
