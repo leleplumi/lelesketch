@@ -270,6 +270,15 @@ pub(crate) fn apply_staged_update_and_restart(staged_exe: &Path) -> Result<(), S
         let _ = fs::rename(&old_exe, &current_exe);
         return Err(format!("Failed to install new executable: {err}"));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&current_exe) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&current_exe, perms);
+        }
+    }
     let _ = fs::remove_file(staged_exe);
 
     Command::new(&current_exe)

@@ -7,6 +7,13 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-14
+
+### Fixed
+- **Linux Compatibility (`.github/workflows/release.yml`, `scripts/build-releases.ps1`, `updater.rs`)**:
+  - Cross-compiled Linux release builds with `cargo-zigbuild` targeting `x86_64-unknown-linux-gnu.2.28` on `ubuntu-22.04` instead of `ubuntu-latest` (`26.04` / `GLIBC_2.43`), ensuring out-of-the-box compatibility with Linux Mint (`20.x`–`22.x`), Ubuntu `18.04+`, and Debian `10+`.
+  - Explicitly enforced `0o755` executable permissions after copying the staged Linux binary during in-app auto-update.
+
 ## [2.0.1] - 2026-12-14
 
 ### Added
